@@ -61,7 +61,10 @@ workspace, the reference implementation, the alternative implementation, four
 negative controls, an API smoke run, the clean environment, and a restricted
 PATH clean apply run. In that run, patch and git are absent while both
 implementations apply, pass Go tests, and pass all 108 behavior checks. It also
-contains the SPDX inventory and the license scan. Regenerate the matrix with python3 eval_logs/run_matrix.py, then verify
+contains the SPDX inventory, the license scan, and alpine_verify.txt, a
+restricted PATH capture (only sh, dirname, and go; python3, bash, patch,
+and git absent) showing the unmodified workspace at 5 passed and 103
+failed and both implementations at 108 of 108. Regenerate the matrix with python3 eval_logs/run_matrix.py, then verify
 hashes with sha256sum -c SHA256SUMS. Docker was not available in the authoring
 sandbox, so no container build timing is claimed there. The Dockerfile build
 steps were mirrored locally with the installed Go toolchain, and the compose

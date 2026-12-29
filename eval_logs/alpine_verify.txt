@@ -1,0 +1,40 @@
+Restricted PATH verification captured on the authoring host. The PATH
+contains only sh, dirname, and go symlinks, mirroring a clean Go Alpine
+container with no python3, bash, patch, or git. Solutions were applied
+beforehand on the host; only the verification entrypoint ran restricted.
+
+$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v go; go version; sh eval_logs/run_verify.sh'  # unmodified workspace
+python3=absent
+bash=absent
+patch=absent
+git=absent
+<restricted-bin>/sh
+<restricted-bin>/go
+go version go1.23.12 linux/amd64
+timing list_100_seconds=0.0003 detail_25_seconds=0.0000
+behavior checks: 5 passed, 103 failed
+exit_code=1
+
+$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v go; go version; sh eval_logs/run_verify.sh'  # reference workspace
+python3=absent
+bash=absent
+patch=absent
+git=absent
+<restricted-bin>/sh
+<restricted-bin>/go
+go version go1.23.12 linux/amd64
+timing list_100_seconds=0.0005 detail_25_seconds=0.0079
+behavior checks: 108 passed, 0 failed
+exit_code=0
+
+$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v go; go version; sh eval_logs/run_verify.sh'  # alternative workspace
+python3=absent
+bash=absent
+patch=absent
+git=absent
+<restricted-bin>/sh
+<restricted-bin>/go
+go version go1.23.12 linux/amd64
+timing list_100_seconds=0.0004 detail_25_seconds=0.0052
+behavior checks: 108 passed, 0 failed
+exit_code=0
