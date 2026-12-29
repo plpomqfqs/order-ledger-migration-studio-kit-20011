@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      ORDER_LEDGER_DATA_FILE: /data/order-ledger.state
+    volumes:
+      - ledger-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/order-ledger", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 3s
+
+volumes:
+  ledger-data:

@@ -1,0 +1,23 @@
+id: order_ledger_migration_studio_20011
+title: Order ledger migration studio for a Go microservice
+category: B5
+difficulty: expert
+stack:
+  service: Go 1.23 standard library HTTP service
+  console: Embedded HTML and JavaScript served by the Go process
+  storage: Deterministic seeded state with optional local file persistence
+seed: 720011
+workspace: workspace
+instruction: instruction.md
+solution:
+  reference: solution/solve.sh
+  alternative: solution/alt_impl/apply_alt_impl.sh
+verifier:
+  command: bash eval_logs/run_verify.sh
+  behavior_only: true
+acceptance:
+  - Complete task package with instruction, initial workspace, reference solution, and verifier
+  - Environment starts independently and reproduces from the fixed seed
+  - Verifier covers migration, legacy compatibility, idempotency, concurrency, pagination, ledger integrity, persistence, and console behaviour
+  - Incomplete or cheating implementations fail while two distinct correct implementations pass
+  - Source and license provenance documented with an AI training and evaluation grant

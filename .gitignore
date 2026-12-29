@@ -1,0 +1,5 @@
+*.state
+*.journal
+*.tmp
+coverage.out
+.DS_Store
