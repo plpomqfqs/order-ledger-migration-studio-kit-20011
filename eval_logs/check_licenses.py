@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED_BASES = {"golang:1.23-bookworm", "alpine:3.20"}
+ALLOWED_BASES = {"golang:1.23-alpine"}
 COPYLEFT = {"GPL", "AGPL", "LGPL", "MPL"}
 
 

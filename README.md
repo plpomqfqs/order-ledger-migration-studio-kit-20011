@@ -51,8 +51,12 @@ The verifier entrypoint is pure sh plus Go standard library
 it runs in a clean Go Alpine container as well as on a host checkout.
 
 For the container stack, docker compose up --build starts the service on port
-8080 with a named data volume. The image builds with the Go standard library
-only, so module downloads are not part of the build.
+8080 with a named data volume. The Dockerfile is single-stage
+golang:1.23-alpine and copies the task package to /app, so the final image
+retains the Go toolchain on PATH and docker compose exec app sh
+eval_logs/run_verify.sh can find go inside the running container. The image
+builds with the Go standard library only, so module downloads are not part of
+the build.
 
 ## Evidence
 

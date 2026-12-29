@@ -221,7 +221,9 @@ sh eval_logs/run_verify.sh
 
 The entrypoint is pure sh plus Go (eval_logs/verify_behavior.go, standard
 library only): it needs no python3, patch, or git, so it also runs inside a
-clean Go Alpine container.
+clean Go Alpine container. The shipped Dockerfile is single-stage
+golang:1.23-alpine, copies the task package to /app, and keeps go on PATH in
+the final image, so the same command works with docker compose exec app.
 
 The verifier is behavior only. It builds the workspace service, drives HTTP
 routes, restarts the process against a temporary data file, and checks the

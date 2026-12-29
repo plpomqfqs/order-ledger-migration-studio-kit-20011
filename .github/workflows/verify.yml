@@ -27,5 +27,7 @@ jobs:
         run: python3 eval_logs/run_matrix.py
       - name: Build container image
         run: docker build -t order-ledger-migration-studio-kit .
+      - name: Verify Go toolchain remains in final image
+        run: docker run --rm --entrypoint sh order-ledger-migration-studio-kit -c 'command -v go && go version && test -f /app/eval_logs/run_verify.sh'
       - name: Validate compose file
         run: docker compose config
