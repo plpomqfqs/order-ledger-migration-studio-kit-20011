@@ -1,10 +1,18 @@
 $ bash solution/alt_impl/apply_alt_impl.sh
+applied workspace/cmd/server/main.go
+applied workspace/internal/app/app_test.go
+applied workspace/internal/app/http.go
+applied workspace/internal/app/journal.go
+applied workspace/internal/app/types.go
+applied workspace/internal/legacy/seed.go
+applied workspace/internal/legacy/seed_test.go
+solution files processed: 7
 Alternative solution applied.
 exit_code=0
 
 $ cd workspace && go test ./...
 ?   	orderledger/cmd/server	[no test files]
-ok  	orderledger/internal/app	0.010s
+ok  	orderledger/internal/app	0.012s
 ok  	orderledger/internal/legacy	0.002s
 exit_code=0
 
@@ -16,17 +24,27 @@ PASS legacy seed list
 PASS legacy fixtures preserved
 PASS migration status before run
 PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
 PASS canonical list gated before migration
 PASS canonical create gated before migration
 PASS migration requires actor
 PASS migration rejects unknown fields
 PASS migration counts and quarantine
 PASS migration report completion fields
+PASS migration preview matches actual run
 PASS health reports migrated
 PASS migration rerun is idempotent
+PASS migration preview after completion
 PASS migration ledger event count
 PASS migration checksum recomputes
 PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
 PASS half cent migration rounding
 PASS timestamp normalized to UTC
 PASS currency normalized
@@ -62,13 +80,14 @@ PASS canonical transition chain
 PASS terminal refund cannot reopen
 PASS order ledger hash chain
 PASS global ledger after canonical writes
+PASS global ledger filters
 PASS legacy create after migration
 PASS legacy create visible in v2
 PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0009 detail_25_seconds=0.0075
+timing list_100_seconds=0.0006 detail_25_seconds=0.0080
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -82,6 +101,31 @@ PASS seed legacy invalid transition before migration
 PASS migration includes pre migration legacy writes
 PASS pre migration legacy order canonicalized
 PASS pre migration transition reflected in v2
-behavior checks: 72 passed, 0 failed
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+PASS transition matrix shipped to pending
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 108 passed, 0 failed
 exit_code=0
 

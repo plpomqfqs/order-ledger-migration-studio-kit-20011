@@ -1,0 +1,144 @@
+$ python3 eval_logs/api_smoke.py
+GET /health status=200
+{
+  "migrated": false,
+  "service": "order-ledger",
+  "status": "ok"
+}
+GET /api/v2/migrations/orders/preview status=200
+{
+  "already_completed": false,
+  "checksum": "bedab5970ac3652194c7d8c38c0fe3613b683ac410c47af947179d94bfbbb463",
+  "completed_at": null,
+  "migrated": 238,
+  "quarantine": [
+    {
+      "external_ref": "EXT-9001",
+      "id": "ORD-1002",
+      "reason": "duplicate_external_ref"
+    },
+    {
+      "external_ref": "EXT-9003",
+      "id": "ORD-1003",
+      "reason": "unknown_status"
+    }
+  ],
+  "quarantined": 2,
+  "scanned": 240,
+  "state": "preview",
+  "total_cents": 1470640
+}
+POST /api/v2/migrations/orders/run status=200
+{
+  "already_completed": false,
+  "checksum": "bedab5970ac3652194c7d8c38c0fe3613b683ac410c47af947179d94bfbbb463",
+  "completed_at": "2027-02-01T09:03:58Z",
+  "migrated": 238,
+  "quarantine": [
+    {
+      "external_ref": "EXT-9001",
+      "id": "ORD-1002",
+      "reason": "duplicate_external_ref"
+    },
+    {
+      "external_ref": "EXT-9003",
+      "id": "ORD-1003",
+      "reason": "unknown_status"
+    }
+  ],
+  "quarantined": 2,
+  "scanned": 240,
+  "state": "completed",
+  "total_cents": 1470640
+}
+GET /api/v2/orders/summary status=200
+{
+  "by_currency": {
+    "EUR": 78,
+    "GBP": 77,
+    "USD": 83
+  },
+  "by_status": {
+    "authorized": 49,
+    "cancelled": 46,
+    "pending": 49,
+    "refunded": 46,
+    "shipped": 48
+  },
+  "total_cents": 1470640,
+  "total_orders": 238
+}
+POST /api/v2/orders status=201
+{
+  "created_at": "2027-02-01T09:03:59Z",
+  "currency": "USD",
+  "customer_ref": "CUST-SMOKE",
+  "discount_cents": 0,
+  "external_ref": "EXT-SMOKE-1",
+  "id": "ORD-900001",
+  "items": [
+    {
+      "quantity": 2,
+      "sku": "NOTEBOOK-A5",
+      "unit_price_cents": 1900
+    }
+  ],
+  "shipping_cents": 499,
+  "status": "pending",
+  "subtotal_cents": 3800,
+  "tax_cents": 314,
+  "total_cents": 4613,
+  "updated_at": "2027-02-01T09:03:59Z",
+  "version": 1
+}
+POST transition status=200
+{
+  "created_at": "2027-02-01T09:03:59Z",
+  "currency": "USD",
+  "customer_ref": "CUST-SMOKE",
+  "discount_cents": 0,
+  "external_ref": "EXT-SMOKE-1",
+  "id": "ORD-900001",
+  "items": [
+    {
+      "quantity": 2,
+      "sku": "NOTEBOOK-A5",
+      "unit_price_cents": 1900
+    }
+  ],
+  "shipping_cents": 499,
+  "status": "authorized",
+  "subtotal_cents": 3800,
+  "tax_cents": 314,
+  "total_cents": 4613,
+  "updated_at": "2027-02-01T09:04:01Z",
+  "version": 2
+}
+GET /api/v2/ledger?type=ORDER_TRANSITION status=200
+{
+  "count": 1,
+  "events": [
+    {
+      "actor": "smoke-ops",
+      "from_status": "pending",
+      "hash": "a2ddb22475d3b4806c4aa62a99fefb4db569bcd6155bf53a9aa66c21dd3901da",
+      "occurred_at": "2027-02-01T09:04:01Z",
+      "order_id": "ORD-900001",
+      "prev_hash": "6360b6c38dabb9bd637766d61fc8f70e6461d273d6365af9f1a0cd5719a1d195",
+      "reason": "smoke check",
+      "seq": 240,
+      "to_status": "authorized",
+      "type": "ORDER_TRANSITION"
+    }
+  ],
+  "next_after_seq": null
+}
+GET /api/v2/ledger/verify status=200
+{
+  "events": 240,
+  "head_hash": "a2ddb22475d3b4806c4aa62a99fefb4db569bcd6155bf53a9aa66c21dd3901da",
+  "valid": true
+}
+api smoke result: pass
+exit_code=0
+

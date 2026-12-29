@@ -12,6 +12,8 @@ instruction: instruction.md
 solution:
   reference: solution/solve.sh
   alternative: solution/alt_impl/apply_alt_impl.sh
+  applier: solution/apply_solution.py
+  clean_apply_evidence: eval_logs/clean_apply.txt
 verifier:
   command: bash eval_logs/run_verify.sh
   behavior_only: true

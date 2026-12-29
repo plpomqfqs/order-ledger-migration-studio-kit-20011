@@ -1,0 +1,686 @@
+openapi: 3.1.0
+info:
+  title: Order Ledger Migration API
+  version: 1.0.0
+  description: Legacy order compatibility beside a canonical v2 order ledger.
+servers:
+  - url: http://localhost:8080
+paths:
+  /health:
+    get:
+      summary: Service health and migration state
+      responses:
+        '200':
+          description: Healthy service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /api/v2/migrations/orders/status:
+    get:
+      summary: Read migration status
+      responses:
+        '200':
+          description: Migration report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationReport'
+  /api/v2/migrations/orders/preview:
+    get:
+      summary: Preview migration without mutating state
+      responses:
+        '200':
+          description: Preview or completed migration report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationReport'
+  /api/v2/migrations/orders/run:
+    post:
+      summary: Run the one way legacy migration
+      parameters:
+        - $ref: '#/components/parameters/Actor'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Completed migration report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationReport'
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v2/orders:
+    get:
+      summary: List canonical orders with filters and cursor paging
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/Status'
+        - name: currency
+          in: query
+          schema:
+            type: string
+            pattern: '^[A-Za-z]{3}$'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of canonical orders
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+    post:
+      summary: Create a canonical order idempotently
+      parameters:
+        - $ref: '#/components/parameters/Actor'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrder'
+      responses:
+        '200':
+          description: Idempotent replay of the original order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '201':
+          description: Created order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v2/orders/summary:
+    get:
+      summary: Aggregate canonical order counts and total cents
+      responses:
+        '200':
+          description: Canonical summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderSummary'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v2/orders/{id}:
+    get:
+      summary: Read one canonical order
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Canonical order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v2/orders/{id}/transition:
+    post:
+      summary: Move an order through the canonical state machine
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/Actor'
+        - name: If-Match
+          in: header
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to_status]
+              properties:
+                to_status:
+                  $ref: '#/components/schemas/Status'
+                reason:
+                  type: string
+                  maxLength: 200
+      responses:
+        '200':
+          description: Updated order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '412':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '428':
+          $ref: '#/components/responses/Error'
+  /api/v2/orders/{id}/ledger:
+    get:
+      summary: List ledger events for one order
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Order ledger events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventPage'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v2/ledger:
+    get:
+      summary: Page through the global ledger
+      parameters:
+        - name: order_id
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [ORDER_MIGRATED, ORDER_CREATED, ORDER_TRANSITION]
+        - name: after_seq
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Global ledger page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GlobalEventPage'
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/v2/ledger/verify:
+    get:
+      summary: Recompute the global hash chain
+      responses:
+        '200':
+          description: Ledger verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, events, head_hash]
+                properties:
+                  valid:
+                    type: boolean
+                  events:
+                    type: integer
+                  head_hash:
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+  /api/v1/orders:
+    get:
+      summary: List orders in legacy shape
+      responses:
+        '200':
+          description: Legacy orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders, count]
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LegacyOrder'
+                  count:
+                    type: integer
+    post:
+      summary: Create an order through the legacy contract
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLegacyOrder'
+      responses:
+        '201':
+          description: Created legacy order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LegacyOrder'
+        '409':
+          $ref: '#/components/responses/LegacyError'
+        '422':
+          $ref: '#/components/responses/LegacyError'
+  /api/v1/orders/{id}:
+    get:
+      summary: Read one order in legacy shape
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: Legacy order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LegacyOrder'
+        '404':
+          $ref: '#/components/responses/LegacyError'
+  /api/v1/orders/{id}/transition:
+    post:
+      summary: Transition through the legacy status code contract
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status_code]
+              properties:
+                status_code:
+                  type: string
+                  enum: [P, A, S, C, R]
+      responses:
+        '200':
+          description: Updated legacy order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LegacyOrder'
+        '404':
+          $ref: '#/components/responses/LegacyError'
+        '409':
+          $ref: '#/components/responses/LegacyError'
+        '422':
+          $ref: '#/components/responses/LegacyError'
+components:
+  parameters:
+    Actor:
+      name: X-Actor
+      in: header
+      required: true
+      schema:
+        type: string
+        maxLength: 80
+    OrderId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Error:
+      description: Canonical error envelope
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+    LegacyError:
+      description: Legacy error shape
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error:
+                type: string
+              code:
+                type: string
+  schemas:
+    Health:
+      type: object
+      required: [status, service, migrated]
+      properties:
+        status:
+          type: string
+          const: ok
+        service:
+          type: string
+          const: order-ledger
+        migrated:
+          type: boolean
+    Status:
+      type: string
+      enum: [pending, authorized, shipped, cancelled, refunded]
+    MigrationReport:
+      type: object
+      required: [state, scanned, migrated, quarantined, quarantine, total_cents, checksum, completed_at, already_completed]
+      properties:
+        state:
+          type: string
+          enum: [not_started, preview, completed]
+        scanned:
+          type: integer
+        migrated:
+          type: integer
+        quarantined:
+          type: integer
+        quarantine:
+          type: array
+          items:
+            type: object
+            required: [id, external_ref, reason]
+            properties:
+              id:
+                type: string
+              external_ref:
+                type: string
+              reason:
+                type: string
+        total_cents:
+          type: integer
+          format: int64
+        checksum:
+          type: string
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+        already_completed:
+          type: boolean
+    Item:
+      type: object
+      additionalProperties: false
+      required: [sku, quantity, unit_price_cents]
+      properties:
+        sku:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{2,40}$'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 999
+        unit_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+    CreateOrder:
+      type: object
+      additionalProperties: false
+      required: [external_ref, customer_ref, currency, items]
+      properties:
+        external_ref:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{3,64}$'
+        customer_ref:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{3,64}$'
+        currency:
+          type: string
+          enum: [USD, EUR]
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Item'
+        discount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+        tax_bps:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 2000
+          default: 825
+    Order:
+      type: object
+      required: [id, external_ref, customer_ref, status, currency, items, subtotal_cents, discount_cents, tax_cents, shipping_cents, total_cents, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        external_ref:
+          type: string
+        customer_ref:
+          type: string
+        status:
+          $ref: '#/components/schemas/Status'
+        currency:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        subtotal_cents:
+          type: integer
+          format: int64
+        discount_cents:
+          type: integer
+          format: int64
+        tax_cents:
+          type: integer
+          format: int64
+        shipping_cents:
+          type: integer
+          format: int64
+        total_cents:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    OrderPage:
+      type: object
+      required: [orders, count, next_cursor]
+      properties:
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/Order'
+        count:
+          type: integer
+        next_cursor:
+          type: [string, 'null']
+    OrderSummary:
+      type: object
+      required: [total_orders, total_cents, by_status, by_currency]
+      properties:
+        total_orders:
+          type: integer
+        total_cents:
+          type: integer
+          format: int64
+        by_status:
+          type: object
+          additionalProperties:
+            type: integer
+        by_currency:
+          type: object
+          additionalProperties:
+            type: integer
+    Event:
+      type: object
+      required: [seq, order_id, type, from_status, to_status, actor, reason, occurred_at, prev_hash, hash]
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+        order_id:
+          type: string
+        type:
+          type: string
+          enum: [ORDER_MIGRATED, ORDER_CREATED, ORDER_TRANSITION]
+        from_status:
+          type: string
+        to_status:
+          $ref: '#/components/schemas/Status'
+        actor:
+          type: string
+        reason:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        prev_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+    EventPage:
+      type: object
+      required: [order_id, events, count]
+      properties:
+        order_id:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        count:
+          type: integer
+    GlobalEventPage:
+      type: object
+      required: [events, count, next_after_seq]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        count:
+          type: integer
+        next_after_seq:
+          type: [integer, 'null']
+    LegacyOrder:
+      type: object
+      required: [id, external_ref, customer_ref, status_code, currency, subtotal, discount, tax, shipping, total, created_at, items]
+      properties:
+        id:
+          type: string
+        external_ref:
+          type: string
+        customer_ref:
+          type: string
+        status_code:
+          type: string
+          enum: [P, A, S, C, R]
+        currency:
+          type: string
+        subtotal:
+          type: string
+        discount:
+          type: string
+        tax:
+          type: string
+        shipping:
+          type: string
+        total:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            type: object
+            required: [sku, quantity, unit_price]
+            properties:
+              sku:
+                type: string
+              quantity:
+                type: integer
+              unit_price:
+                type: string
+    CreateLegacyOrder:
+      type: object
+      additionalProperties: false
+      required: [external_ref, customer_ref, total]
+      properties:
+        external_ref:
+          type: string
+        customer_ref:
+          type: string
+        status_code:
+          type: string
+          enum: [P, A, S, C, R]
+          default: P
+        currency:
+          type: string
+          default: USD
+        total:
+          type: string
+        created_at:
+          type: string
+          format: date-time

@@ -1,0 +1,18 @@
+$ go version
+go version go1.23.12 linux/amd64
+exit_code=0
+
+$ go env GOPROXY GOSUMDB GOFLAGS
+off
+off
+-mod=mod
+exit_code=0
+
+$ cd workspace && go list -m all
+orderledger
+exit_code=0
+
+$ /usr/bin/python3 --version
+Python 3.12.3
+exit_code=0
+

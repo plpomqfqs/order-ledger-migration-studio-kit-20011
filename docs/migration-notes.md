@@ -8,8 +8,11 @@ and concurrent idempotency checks to mean something.
 
 ## Invariants
 
-Migration is a one way gate. Before it runs, canonical order routes refuse
-work with MIGRATION_REQUIRED. The run scans legacy rows in ID order, keeps the
+Migration is a one way gate with a dry run preview. The preview computes the
+same counts, quarantine, total, and checksum as the real run without creating
+orders or events, so an operator can inspect the blast radius first. Before
+the run, canonical order routes refuse work with MIGRATION_REQUIRED. The run
+scans legacy rows in ID order, keeps the
 earliest external reference, quarantines later duplicates and unknown status
 codes, and records a checksum over the canonical result. A second run returns
 the stored report and appends nothing.
@@ -19,7 +22,9 @@ parsed digit by digit with half up rounding at the third fractional digit.
 New orders price tax from basis points with integer arithmetic and apply the
 free shipping threshold to the discounted subtotal.
 
-Every canonical mutation appends one ledger event. Migration, creation, and
+The canonical summary aggregates counts by status and currency from the same
+state the list route exposes, which gives the console a cheap consistency
+check after migration. Every canonical mutation appends one ledger event. Migration, creation, and
 transition events share one sequence and one hash chain. The hash input is
 published in instruction.md so an independent verifier can recompute it from
 public responses.

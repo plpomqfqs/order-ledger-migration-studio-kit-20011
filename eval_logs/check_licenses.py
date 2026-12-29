@@ -36,7 +36,7 @@ def main():
         print("PASS Go imports are standard library or local packages")
 
     python_imports = set()
-    for path in (ROOT / "eval_logs").glob("*.py"):
+    for path in list((ROOT / "eval_logs").glob("*.py")) + list((ROOT / "solution").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -72,7 +72,12 @@ def main():
     if not failures:
         print("PASS MIT license and provenance grant are present")
 
-    print(f"license checks: {6 - len(failures)} passed, {len(failures)} failed")
+    if (ROOT / "docs" / "openapi.yaml").is_file() and (ROOT / "solution" / "apply_solution.py").is_file():
+        print("PASS OpenAPI contract and standard library patch applier are present")
+    else:
+        failures.append("OpenAPI contract or standard library patch applier is missing")
+
+    print(f"license checks: {7 - len(failures)} passed, {len(failures)} failed")
     for failure in failures:
         print("FAIL " + failure)
     return 1 if failures else 0

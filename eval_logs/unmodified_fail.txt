@@ -6,17 +6,27 @@ PASS legacy seed list
 PASS legacy fixtures preserved
 FAIL migration status before run :: {'raw': '404 page not found\n'}
 FAIL empty ledger verification :: {'raw': '404 page not found\n'}
+FAIL migration preview is a dry run :: {'raw': '404 page not found\n'}
+FAIL migration preview does not mutate state
+FAIL canonical summary gated before migration :: {'raw': '404 page not found\n'}
+FAIL global ledger empty before migration :: {'raw': '404 page not found\n'}
+FAIL global ledger rejects invalid limit :: {'raw': '404 page not found\n'}
+FAIL global ledger rejects unknown type :: {'raw': '404 page not found\n'}
 FAIL canonical list gated before migration :: {'raw': '404 page not found\n'}
 FAIL canonical create gated before migration :: {'raw': 'Method Not Allowed\n'}
 FAIL migration requires actor :: {'raw': 'Method Not Allowed\n'}
 FAIL migration rejects unknown fields :: {'raw': 'Method Not Allowed\n'}
 FAIL migration counts and quarantine :: {'raw': 'Method Not Allowed\n'}
 FAIL migration report completion fields
+PASS migration preview matches actual run
 FAIL health reports migrated
 FAIL migration rerun is idempotent
+FAIL migration preview after completion
 FAIL migration ledger event count :: {'raw': '404 page not found\n'}
 FAIL migration checksum recomputes
 FAIL migration total recomputes
+FAIL canonical summary recomputes :: {'raw': '404 page not found\n'}
+FAIL global ledger paging :: {'raw': '404 page not found\n'}
 FAIL half cent migration rounding :: {'raw': '404 page not found\n'}
 FAIL timestamp normalized to UTC :: {'raw': '404 page not found\n'}
 FAIL currency normalized
@@ -52,13 +62,14 @@ FAIL canonical transition chain
 FAIL terminal refund cannot reopen
 FAIL order ledger hash chain :: []
 FAIL global ledger after canonical writes :: {'raw': '404 page not found\n'}
+FAIL global ledger filters :: {'raw': '404 page not found\n'}
 FAIL legacy create after migration :: {'id': 'ORD-900001', 'external_ref': 'EXT-LEGACY-POST', 'customer_ref': 'CUST-LEGACY', 'status_code': 'P', 'currency': 'usd', 'subtotal': '80.00', 'discount': '0.00', 'tax': '0.00', 'shipping': '0.00', 'total': '80.00', 'created_at': '2027-02-01T09:00:00Z', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price': '80.00'}]}
 FAIL legacy create visible in v2
 FAIL legacy transition updates canonical state
 FAIL legacy writes append ledger events
 FAIL legacy create validation
 FAIL legacy invalid transition rejected
-timing list_100_seconds=0.0004 detail_25_seconds=0.0000
+timing list_100_seconds=0.0003 detail_25_seconds=0.0000
 FAIL read performance smoke
 FAIL restart keeps migration state
 FAIL restart keeps migration report
@@ -72,7 +83,32 @@ FAIL seed legacy invalid transition before migration
 FAIL migration includes pre migration legacy writes :: {'raw': 'Method Not Allowed\n'}
 FAIL pre migration legacy order canonicalized
 FAIL pre migration transition reflected in v2
-behavior checks: 4 passed, 68 failed
-failed checks: health and supplied request id, generated request id, operations console contract, migration status before run, empty ledger verification, canonical list gated before migration, canonical create gated before migration, migration requires actor, migration rejects unknown fields, migration counts and quarantine, migration report completion fields, health reports migrated, migration rerun is idempotent, migration ledger event count, migration checksum recomputes, migration total recomputes, half cent migration rounding, timestamp normalized to UTC, currency normalized, quarantined ORD-1002 absent from v2, quarantined ORD-1002 absent from v1, quarantined ORD-1003 absent from v2, quarantined ORD-1003 absent from v1, legacy list after migration, cursor pagination is stable and complete, status filter, currency filter, invalid limit rejected, invalid cursor rejected, invalid status filter rejected, create requires actor, create requires idempotency key, short idempotency key rejected, create rejects unknown fields, create validation matrix, canonical create pricing, idempotent replay returns original, idempotency conflict rejected, duplicate external reference rejected, concurrent idempotent create, concurrent create writes one event, transition requires actor, transition requires version, transition rejects malformed version, transition rejects stale version, transition rejects unknown status, pending cannot skip authorization, canonical transition chain, terminal refund cannot reopen, order ledger hash chain, global ledger after canonical writes, legacy create after migration, legacy create visible in v2, legacy transition updates canonical state, legacy writes append ledger events, legacy create validation, legacy invalid transition rejected, read performance smoke, restart keeps migration state, restart keeps migration report, restart keeps idempotency record, restart keeps ledger, legacy duplicate rejected before migration, legacy create before migration, seed legacy invalid transition before migration, migration includes pre migration legacy writes, pre migration legacy order canonicalized, pre migration transition reflected in v2
+FAIL transition matrix pending to pending :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix pending to authorized :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix pending to shipped :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix pending to cancelled :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix pending to refunded :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix authorized to pending :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix authorized to authorized :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix authorized to shipped :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix authorized to cancelled :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix authorized to refunded :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix shipped to pending :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix shipped to authorized :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix shipped to shipped :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix shipped to cancelled :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix shipped to refunded :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix cancelled to pending :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix cancelled to authorized :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix cancelled to shipped :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix cancelled to cancelled :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix cancelled to refunded :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix refunded to pending :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix refunded to authorized :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix refunded to shipped :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix refunded to cancelled :: {'raw': 'Method Not Allowed\n'}
+FAIL transition matrix refunded to refunded :: {'raw': 'Method Not Allowed\n'}
+behavior checks: 5 passed, 103 failed
+failed checks: health and supplied request id, generated request id, operations console contract, migration status before run, empty ledger verification, migration preview is a dry run, migration preview does not mutate state, canonical summary gated before migration, global ledger empty before migration, global ledger rejects invalid limit, global ledger rejects unknown type, canonical list gated before migration, canonical create gated before migration, migration requires actor, migration rejects unknown fields, migration counts and quarantine, migration report completion fields, health reports migrated, migration rerun is idempotent, migration preview after completion, migration ledger event count, migration checksum recomputes, migration total recomputes, canonical summary recomputes, global ledger paging, half cent migration rounding, timestamp normalized to UTC, currency normalized, quarantined ORD-1002 absent from v2, quarantined ORD-1002 absent from v1, quarantined ORD-1003 absent from v2, quarantined ORD-1003 absent from v1, legacy list after migration, cursor pagination is stable and complete, status filter, currency filter, invalid limit rejected, invalid cursor rejected, invalid status filter rejected, create requires actor, create requires idempotency key, short idempotency key rejected, create rejects unknown fields, create validation matrix, canonical create pricing, idempotent replay returns original, idempotency conflict rejected, duplicate external reference rejected, concurrent idempotent create, concurrent create writes one event, transition requires actor, transition requires version, transition rejects malformed version, transition rejects stale version, transition rejects unknown status, pending cannot skip authorization, canonical transition chain, terminal refund cannot reopen, order ledger hash chain, global ledger after canonical writes, global ledger filters, legacy create after migration, legacy create visible in v2, legacy transition updates canonical state, legacy writes append ledger events, legacy create validation, legacy invalid transition rejected, read performance smoke, restart keeps migration state, restart keeps migration report, restart keeps idempotency record, restart keeps ledger, legacy duplicate rejected before migration, legacy create before migration, seed legacy invalid transition before migration, migration includes pre migration legacy writes, pre migration legacy order canonicalized, pre migration transition reflected in v2, transition matrix pending to pending, transition matrix pending to authorized, transition matrix pending to shipped, transition matrix pending to cancelled, transition matrix pending to refunded, transition matrix authorized to pending, transition matrix authorized to authorized, transition matrix authorized to shipped, transition matrix authorized to cancelled, transition matrix authorized to refunded, transition matrix shipped to pending, transition matrix shipped to authorized, transition matrix shipped to shipped, transition matrix shipped to cancelled, transition matrix shipped to refunded, transition matrix cancelled to pending, transition matrix cancelled to authorized, transition matrix cancelled to shipped, transition matrix cancelled to cancelled, transition matrix cancelled to refunded, transition matrix refunded to pending, transition matrix refunded to authorized, transition matrix refunded to shipped, transition matrix refunded to cancelled, transition matrix refunded to refunded
 exit_code=1
 

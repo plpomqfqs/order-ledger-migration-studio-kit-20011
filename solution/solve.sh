@@ -5,9 +5,5 @@ if [ -f workspace/internal/store/store.go ]; then
   echo "Reference solution already applied."
   exit 0
 fi
-if git apply --check solution/reference.patch 2>/dev/null; then
-  git apply solution/reference.patch
-else
-  patch -p1 --forward < solution/reference.patch
-fi
+python3 solution/apply_solution.py solution/reference.patch
 echo "Reference solution applied."

@@ -6,17 +6,27 @@ PASS legacy seed list
 PASS legacy fixtures preserved
 PASS migration status before run
 PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
 PASS canonical list gated before migration
 PASS canonical create gated before migration
 PASS migration requires actor
 PASS migration rejects unknown fields
 PASS migration counts and quarantine
 PASS migration report completion fields
+PASS migration preview matches actual run
 PASS health reports migrated
 PASS migration rerun is idempotent
+PASS migration preview after completion
 PASS migration ledger event count
 PASS migration checksum recomputes
 PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
 PASS half cent migration rounding
 PASS timestamp normalized to UTC
 PASS currency normalized
@@ -52,13 +62,14 @@ PASS canonical transition chain
 PASS terminal refund cannot reopen
 PASS order ledger hash chain
 PASS global ledger after canonical writes
+PASS global ledger filters
 PASS legacy create after migration
 PASS legacy create visible in v2
 PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0006 detail_25_seconds=0.0083
+timing list_100_seconds=0.0006 detail_25_seconds=0.0072
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -72,7 +83,32 @@ PASS seed legacy invalid transition before migration
 PASS migration includes pre migration legacy writes
 PASS pre migration legacy order canonicalized
 PASS pre migration transition reflected in v2
-behavior checks: 71 passed, 1 failed
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+PASS transition matrix shipped to pending
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 107 passed, 1 failed
 failed checks: idempotency conflict rejected
 exit_code=1
 
@@ -84,17 +120,27 @@ PASS legacy seed list
 PASS legacy fixtures preserved
 PASS migration status before run
 PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
 PASS canonical list gated before migration
 PASS canonical create gated before migration
 PASS migration requires actor
 PASS migration rejects unknown fields
 PASS migration counts and quarantine
 PASS migration report completion fields
+PASS migration preview matches actual run
 PASS health reports migrated
 PASS migration rerun is idempotent
+PASS migration preview after completion
 PASS migration ledger event count
 PASS migration checksum recomputes
 PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
 PASS half cent migration rounding
 PASS timestamp normalized to UTC
 PASS currency normalized
@@ -130,13 +176,14 @@ PASS canonical transition chain
 PASS terminal refund cannot reopen
 PASS order ledger hash chain
 PASS global ledger after canonical writes
+PASS global ledger filters
 PASS legacy create after migration
 PASS legacy create visible in v2
 PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 FAIL legacy invalid transition rejected
-timing list_100_seconds=0.0005 detail_25_seconds=0.0054
+timing list_100_seconds=0.0008 detail_25_seconds=0.0066
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -150,8 +197,33 @@ PASS seed legacy invalid transition before migration
 PASS migration includes pre migration legacy writes
 PASS pre migration legacy order canonicalized
 PASS pre migration transition reflected in v2
-behavior checks: 70 passed, 2 failed
-failed checks: legacy invalid transition rejected, restart keeps ledger
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+FAIL transition matrix shipped to pending :: {'id': 'ORD-900012', 'external_ref': 'EXT-MATRIX-S-P', 'customer_ref': 'CUST-MATRIX', 'status': 'pending', 'currency': 'USD', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price_cents': 1000}], 'subtotal_cents': 1000, 'discount_cents': 0, 'tax_cents': 0, 'shipping_cents': 0, 'total_cents': 1000, 'version': 2, 'created_at': '2027-02-01T09:04:25Z', 'updated_at': '2027-02-01T09:04:27Z'}
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 105 passed, 3 failed
+failed checks: legacy invalid transition rejected, restart keeps ledger, transition matrix shipped to pending
 exit_code=1
 
 $ control 3: migration rerun appends events then bash eval_logs/run_verify.sh
@@ -162,17 +234,27 @@ PASS legacy seed list
 PASS legacy fixtures preserved
 PASS migration status before run
 PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
 PASS canonical list gated before migration
 PASS canonical create gated before migration
 PASS migration requires actor
 PASS migration rejects unknown fields
 PASS migration counts and quarantine
 PASS migration report completion fields
+PASS migration preview matches actual run
 PASS health reports migrated
 FAIL migration rerun is idempotent
+PASS migration preview after completion
 FAIL migration ledger event count :: {'events': 476, 'head_hash': 'd278fee32a274fbe737b504011faec02f6954d2006094472b828d611683d1e55', 'valid': True}
 PASS migration checksum recomputes
 PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
 PASS half cent migration rounding
 PASS timestamp normalized to UTC
 PASS currency normalized
@@ -208,13 +290,14 @@ PASS canonical transition chain
 PASS terminal refund cannot reopen
 PASS order ledger hash chain
 FAIL global ledger after canonical writes :: {'events': 481, 'head_hash': 'da446c12344ccb7633a06e3ac7128e63a80c0b496ce9034c4ae3838f98f4e1b0', 'valid': True}
+PASS global ledger filters
 PASS legacy create after migration
 PASS legacy create visible in v2
 PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0005 detail_25_seconds=0.0083
+timing list_100_seconds=0.0005 detail_25_seconds=0.0051
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -228,7 +311,32 @@ PASS seed legacy invalid transition before migration
 PASS migration includes pre migration legacy writes
 PASS pre migration legacy order canonicalized
 PASS pre migration transition reflected in v2
-behavior checks: 68 passed, 4 failed
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+PASS transition matrix shipped to pending
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 104 passed, 4 failed
 failed checks: migration rerun is idempotent, migration ledger event count, global ledger after canonical writes, restart keeps ledger
 exit_code=1
 
@@ -240,17 +348,27 @@ PASS legacy seed list
 PASS legacy fixtures preserved
 PASS migration status before run
 PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
 PASS canonical list gated before migration
 PASS canonical create gated before migration
 PASS migration requires actor
 PASS migration rejects unknown fields
 PASS migration counts and quarantine
 PASS migration report completion fields
+PASS migration preview matches actual run
 PASS health reports migrated
 PASS migration rerun is idempotent
+PASS migration preview after completion
 PASS migration ledger event count
 PASS migration checksum recomputes
 PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
 FAIL half cent migration rounding :: {'id': 'ORD-1004', 'external_ref': 'EXT-9004', 'customer_ref': 'CUST-004', 'status': 'authorized', 'currency': 'EUR', 'items': [{'sku': 'CERAMIC-MUG', 'quantity': 1, 'unit_price_cents': 1999}], 'subtotal_cents': 1999, 'discount_cents': 0, 'tax_cents': 165, 'shipping_cents': 499, 'total_cents': 2663, 'version': 1, 'created_at': '2026-01-05T09:15:00Z', 'updated_at': '2027-02-01T09:00:01Z'}
 PASS timestamp normalized to UTC
 PASS currency normalized
@@ -286,13 +404,14 @@ PASS canonical transition chain
 PASS terminal refund cannot reopen
 PASS order ledger hash chain
 PASS global ledger after canonical writes
+PASS global ledger filters
 PASS legacy create after migration
 PASS legacy create visible in v2
 PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0014 detail_25_seconds=0.0062
+timing list_100_seconds=0.0014 detail_25_seconds=0.0113
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -306,7 +425,32 @@ PASS seed legacy invalid transition before migration
 PASS migration includes pre migration legacy writes
 FAIL pre migration legacy order canonicalized
 PASS pre migration transition reflected in v2
-behavior checks: 68 passed, 4 failed
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+PASS transition matrix shipped to pending
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 104 passed, 4 failed
 failed checks: half cent migration rounding, legacy list after migration, legacy create before migration, pre migration legacy order canonicalized
 exit_code=1
 

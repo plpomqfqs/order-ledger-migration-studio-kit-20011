@@ -19,6 +19,9 @@ LOG_NAMES = {
     "negative_suite.txt",
     "spdx_scan.txt",
     "container_mirror.txt",
+    "clean_environment.txt",
+    "clean_apply.txt",
+    "api_smoke.txt",
 }
 
 
@@ -89,6 +92,80 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def clean_apply_sections(base, env):
+    """Apply both solutions with a PATH that has no patch or git executable."""
+    restricted_bin = base / "restricted-bin"
+    restricted_bin.mkdir()
+    tools = {
+        "bash": shutil.which("bash", path=env["PATH"]),
+        "python3": sys.executable,
+        "dirname": shutil.which("dirname", path=env["PATH"]),
+        "go": shutil.which("go", path=env["PATH"]) or "/usr/local/go/bin/go",
+    }
+    for name, target in tools.items():
+        if not target or not Path(target).exists():
+            raise RuntimeError(f"required clean-apply tool is unavailable: {name}")
+        (restricted_bin / name).symlink_to(target)
+
+    restricted_env = env.copy()
+    restricted_env.update(
+        {
+            "PATH": str(restricted_bin),
+            "CGO_ENABLED": "0",
+            "GOFLAGS": "-mod=mod",
+            "GOPROXY": "off",
+            "GOSUMDB": "off",
+            "GOCACHE": str(base / "go-cache"),
+            "GOPATH": str(base / "go-path"),
+        }
+    )
+
+    sections = []
+    probe = (
+        "command -v patch || echo patch=absent; "
+        "command -v git || echo git=absent; "
+        "command -v python3; command -v go"
+    )
+    code, output = run(["bash", "-c", probe], ROOT, restricted_env)
+    output = output.replace(str(restricted_bin), "<restricted-bin>")
+    sections.append(
+        (
+            "restricted PATH probe",
+            "PATH=<restricted-bin> bash -c 'command -v patch; command -v git; command -v python3; command -v go'",
+            code,
+            output,
+        )
+    )
+    if code != 0 or "patch=absent" not in output or "git=absent" not in output:
+        return sections, 1
+
+    for label, script in [
+        ("reference", "solution/solve.sh"),
+        ("alternative", "solution/alt_impl/apply_alt_impl.sh"),
+    ]:
+        repo = base / f"clean-{label}"
+        copy_repo(repo)
+        code, output = run(["bash", script], repo, restricted_env)
+        sections.append(
+            (f"clean {label} apply", f"PATH=<restricted-bin> bash {script}", code, output)
+        )
+        if code != 0:
+            return sections, code
+        more, code = verifier_sections(repo, restricted_env, include_go_tests=True)
+        for title, command, section_code, section_output in more:
+            sections.append(
+                (
+                    f"clean {label} {title}",
+                    f"PATH=<restricted-bin> {command}",
+                    section_code,
+                    section_output,
+                )
+            )
+        if code != 0:
+            return sections, code
+    return sections, 0
+
+
 def container_mirror(repo, env):
     sections = []
     build_env = env.copy()
@@ -134,9 +211,11 @@ def container_mirror(repo, env):
 
 def main():
     env = os.environ.copy()
-    env["PATH"] = "/usr/local/go/bin:" + env.get("PATH", "")
+    go_bin = shutil.which("go", path=env.get("PATH", ""))
+    go_dir = str(Path(go_bin).parent) if go_bin else "/usr/local/go/bin"
+    env["PATH"] = go_dir + ":" + env.get("PATH", "")
     failures = []
-    with tempfile.TemporaryDirectory(prefix="order-ledger-matrix-") as temp:
+    with tempfile.TemporaryDirectory(prefix="order-ledger-matrix-", dir=Path.home() / "work") as temp:
         base = Path(temp)
 
         nop = base / "nop"
@@ -166,6 +245,31 @@ def main():
             if mirror_code != 0:
                 failures.append("container mirror failed")
 
+        if code == 0:
+            clean_sections = []
+            clean_env = env.copy()
+            clean_env.update({"GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=mod"})
+            for command, cwd in [
+                (["go", "version"], reference),
+                (["go", "env", "GOPROXY", "GOSUMDB", "GOFLAGS"], reference),
+                (["go", "list", "-m", "all"], reference / "workspace"),
+                ([sys.executable, "--version"], reference),
+            ]:
+                clean_code, clean_output = run(command, cwd, clean_env)
+                label = " ".join(command)
+                if cwd.name == "workspace":
+                    label = "cd workspace && " + label
+                clean_sections.append(("clean environment", label, clean_code, clean_output))
+                if clean_code != 0:
+                    failures.append("clean environment capture failed")
+                    break
+            write_log("clean_environment.txt", clean_sections)
+            smoke_code, smoke_output = run([sys.executable, "eval_logs/api_smoke.py"], reference, env)
+            write_log("api_smoke.txt", [("api smoke", "python3 eval_logs/api_smoke.py", smoke_code, smoke_output)])
+            print(f"api smoke exit_code={smoke_code}")
+            if smoke_code != 0:
+                failures.append("api smoke failed")
+
         alternative = base / "alternative"
         copy_repo(alternative)
         code, output = run(["bash", "solution/alt_impl/apply_alt_impl.sh"], alternative, env)
@@ -177,6 +281,12 @@ def main():
         print(f"alternative exit_code={code}")
         if code != 0:
             failures.append("alternative failed")
+
+        sections, clean_code = clean_apply_sections(base, env)
+        write_log("clean_apply.txt", sections)
+        print(f"clean apply exit_code={clean_code}")
+        if clean_code != 0:
+            failures.append("clean apply failed")
 
         controls = [
             (
@@ -194,8 +304,8 @@ def main():
             (
                 "migration rerun appends events",
                 "workspace/internal/store/store.go",
-                'if s.state.Migration.State == "completed" {\n\t\treport := s.state.Migration',
-                'if false && s.state.Migration.State == "completed" {\n\t\treport := s.state.Migration',
+                'func (s *Store) RunMigration(actor string) (domain.MigrationReport, error) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\tif s.state.Migration.State == "completed" {',
+                'func (s *Store) RunMigration(actor string) (domain.MigrationReport, error) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\tif false && s.state.Migration.State == "completed" {',
             ),
             (
                 "half cent rounding truncated",
@@ -230,7 +340,7 @@ def main():
     if failures:
         print("matrix failures: " + ", ".join(failures))
         return 1
-    print("matrix result: nop failed, reference passed, alternative passed, 4 negative controls failed, license scan passed")
+    print("matrix result: nop failed, reference passed, alternative passed, clean apply passed, 4 negative controls failed, license scan passed")
     return 0
 
 

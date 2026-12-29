@@ -195,7 +195,7 @@ def main():
 
             status, _, html_payload, _ = server.request("GET", "/")
             html = html_payload.get("raw", "") if isinstance(html_payload, dict) else ""
-            console_bits = ['id="actor"', 'id="migration-state"', 'id="run-migration"', 'id="verify-ledger"', 'id="orders-table"', 'id="ledger-result"', 'role="alert"', "/api/v2/migrations/orders/status", "/api/v2/migrations/orders/run", "/api/v2/ledger/verify", "/api/v2/orders?limit=25"]
+            console_bits = ['id="actor"', 'id="migration-state"', 'id="preview-migration"', 'id="run-migration"', 'id="verify-ledger"', 'id="create-external"', 'id="create-customer"', 'id="create-currency"', 'id="create-sku"', 'id="create-quantity"', 'id="create-price"', 'id="create-discount"', 'id="create-tax"', 'id="create-key"', 'id="create-order"', 'id="status-filter"', 'id="currency-filter"', 'id="apply-filters"', 'id="next-page"', 'id="orders-table"', 'id="selected-order"', 'id="transition-status"', 'id="transition-reason"', 'id="apply-transition"', 'id="ledger-table"', 'id="ledger-result"', 'id="order-summary"', 'role="alert"', "/api/v2/migrations/orders/status", "/api/v2/migrations/orders/preview", "/api/v2/migrations/orders/run", "/api/v2/orders/summary", "/api/v2/ledger/verify", "/api/v2/orders?", "/transition", "/ledger"]
             check("operations console contract", status == 200 and isinstance(html, str) and all(bit in html for bit in console_bits))
 
             status, _, payload, _ = server.request("GET", "/api/v1/orders")
@@ -208,6 +208,21 @@ def main():
             check("migration status before run", status == 200 and payload.get("state") == "not_started" and payload.get("scanned") == 0 and payload.get("quarantine") == [] and payload.get("completed_at") is None, str(payload))
             status, _, payload, _ = server.request("GET", "/api/v2/ledger/verify")
             check("empty ledger verification", status == 200 and payload == {"valid": True, "events": 0, "head_hash": GENESIS}, str(payload))
+
+            status, _, preview, _ = server.request("GET", "/api/v2/migrations/orders/preview")
+            if not isinstance(preview, dict):
+                preview = {}
+            check("migration preview is a dry run", status == 200 and preview.get("state") == "preview" and preview.get("scanned") == 240 and preview.get("migrated") == 238 and preview.get("quarantined") == 2 and preview.get("completed_at") is None and len(preview.get("checksum", "")) == 64, str(preview))
+            status, _, payload, _ = server.request("GET", "/api/v2/migrations/orders/status")
+            check("migration preview does not mutate state", status == 200 and payload.get("state") == "not_started")
+            status, _, payload, _ = server.request("GET", "/api/v2/orders/summary")
+            check("canonical summary gated before migration", status == 409 and error_code(payload) == "MIGRATION_REQUIRED", str(payload))
+            status, _, payload, _ = server.request("GET", "/api/v2/ledger")
+            check("global ledger empty before migration", status == 200 and payload.get("events") == [] and payload.get("count") == 0 and payload.get("next_after_seq") is None, str(payload))
+            status, _, payload, _ = server.request("GET", "/api/v2/ledger?limit=0")
+            check("global ledger rejects invalid limit", status == 400 and error_code(payload) == "INVALID_PAGINATION", str(payload))
+            status, _, payload, _ = server.request("GET", "/api/v2/ledger?type=ORDER_DELETED")
+            check("global ledger rejects unknown type", status == 400 and error_code(payload) == "INVALID_FILTER", str(payload))
 
             status, _, payload, _ = server.request("GET", "/api/v2/orders")
             check("canonical list gated before migration", status == 409 and error_code(payload) == "MIGRATION_REQUIRED", str(payload))
@@ -227,12 +242,15 @@ def main():
             check("migration counts and quarantine", status == 200 and report.get("state") == "completed" and report.get("scanned") == 240 and report.get("migrated") == 238 and report.get("quarantined") == 2 and quarantine == {("ORD-1002", "duplicate_external_ref"), ("ORD-1003", "unknown_status")}, str(report))
             check("migration report completion fields", report.get("already_completed") is False and bool(report.get("completed_at")) and len(report.get("checksum", "")) == 64)
 
+            check("migration preview matches actual run", preview.get("checksum") == report.get("checksum") and preview.get("total_cents") == report.get("total_cents") and preview.get("quarantine") == report.get("quarantine"))
             status, _, payload, _ = server.request("GET", "/health")
             check("health reports migrated", status == 200 and payload.get("migrated") is True)
             status, _, rerun, _ = server.request("POST", "/api/v2/migrations/orders/run", {}, {"X-Actor": "ops-migration"})
             if not isinstance(rerun, dict):
                 rerun = {}
             check("migration rerun is idempotent", status == 200 and rerun.get("already_completed") is True and rerun.get("checksum") == report.get("checksum") and rerun.get("total_cents") == report.get("total_cents"))
+            status, _, payload, _ = server.request("GET", "/api/v2/migrations/orders/preview")
+            check("migration preview after completion", status == 200 and payload.get("state") == "completed" and payload.get("already_completed") is True and payload.get("checksum") == report.get("checksum"))
             status, _, payload, _ = server.request("GET", "/api/v2/ledger/verify")
             check("migration ledger event count", status == 200 and payload.get("valid") is True and payload.get("events") == 238, str(payload))
 
@@ -243,6 +261,19 @@ def main():
             checksum = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
             check("migration checksum recomputes", len(orders) == 238 and checksum == report.get("checksum"))
             check("migration total recomputes", sum(order.get("total_cents", 0) for order in orders if isinstance(order, dict)) == report.get("total_cents"))
+
+            status, _, summary, _ = server.request("GET", "/api/v2/orders/summary")
+            expected_status = {}
+            expected_currency = {}
+            for order in orders:
+                expected_status[order["status"]] = expected_status.get(order["status"], 0) + 1
+                expected_currency[order["currency"]] = expected_currency.get(order["currency"], 0) + 1
+            check("canonical summary recomputes", status == 200 and summary.get("total_orders") == 238 and summary.get("total_cents") == report.get("total_cents") and summary.get("by_status") == expected_status and summary.get("by_currency") == expected_currency, str(summary))
+            status, _, payload, _ = server.request("GET", "/api/v2/ledger?limit=5")
+            first_page = payload.get("events", []) if isinstance(payload, dict) else []
+            status2, _, payload2, _ = server.request("GET", "/api/v2/ledger?limit=5&after_seq=5")
+            second_page = payload2.get("events", []) if isinstance(payload2, dict) else []
+            check("global ledger paging", status == 200 and [event.get("seq") for event in first_page] == [1, 2, 3, 4, 5] and payload.get("next_after_seq") == 5 and status2 == 200 and [event.get("seq") for event in second_page] == [6, 7, 8, 9, 10], str(payload))
 
             status, _, order1004, _ = server.request("GET", "/api/v2/orders/ORD-1004")
             check("half cent migration rounding", status == 200 and order1004.get("subtotal_cents") == 2000 and order1004.get("total_cents") == 2664 and order1004.get("items", [{}])[0].get("unit_price_cents") == 2000, str(order1004))
@@ -387,6 +418,12 @@ def main():
             status, _, payload, _ = server.request("GET", "/api/v2/ledger/verify")
             check("global ledger after canonical writes", status == 200 and payload.get("valid") is True and payload.get("events") == 243, str(payload))
 
+            status, _, payload, _ = server.request("GET", "/api/v2/ledger?type=ORDER_CREATED&limit=100")
+            created_events = payload.get("events", []) if isinstance(payload, dict) else []
+            status2, _, payload2, _ = server.request("GET", f"/api/v2/ledger?order_id={order_id}&limit=100")
+            order_events = payload2.get("events", []) if isinstance(payload2, dict) else []
+            check("global ledger filters", status == 200 and len(created_events) == 2 and all(event.get("type") == "ORDER_CREATED" for event in created_events) and status2 == 200 and len(order_events) == 4 and all(event.get("order_id") == order_id for event in order_events), str(payload))
+
             legacy_create = {"external_ref": "EXT-LEGACY-POST", "customer_ref": "CUST-LEGACY", "currency": "usd", "total": "80.00", "status_code": "P"}
             status, _, legacy_created, _ = server.request("POST", "/api/v1/orders", legacy_create)
             if not isinstance(legacy_created, dict):
@@ -460,6 +497,19 @@ def main():
             check("pre migration legacy order canonicalized", status == 200 and payload.get("status") == "authorized" and payload.get("total_cents") == 1235 and payload.get("currency") == "EUR")
             status, _, payload, _ = fresh.request("GET", "/api/v2/orders/ORD-1011")
             check("pre migration transition reflected in v2", status == 200 and payload.get("status") == "authorized")
+            allowed = {"pending": {"authorized", "cancelled"}, "authorized": {"shipped", "cancelled", "refunded"}, "shipped": {"refunded"}, "cancelled": set(), "refunded": set()}
+            codes = {"pending": "P", "authorized": "A", "shipped": "S", "cancelled": "C", "refunded": "R"}
+            for source in ("pending", "authorized", "shipped", "cancelled", "refunded"):
+                for target in ("pending", "authorized", "shipped", "cancelled", "refunded"):
+                    ref = f"EXT-MATRIX-{codes[source]}-{codes[target]}"
+                    create_status, _, matrix_order, _ = fresh.request("POST", "/api/v1/orders", {"external_ref": ref, "customer_ref": "CUST-MATRIX", "currency": "USD", "total": "10.00", "status_code": codes[source]})
+                    matrix_id = matrix_order.get("id") if isinstance(matrix_order, dict) else "ORD-MISSING"
+                    move_status, _, move_payload, _ = fresh.request("POST", f"/api/v2/orders/{matrix_id}/transition", {"to_status": target}, {"X-Actor": "matrix", "If-Match": "1"})
+                    if target in allowed[source]:
+                        ok = create_status == 201 and move_status == 200 and move_payload.get("status") == target and move_payload.get("version") == 2
+                    else:
+                        ok = create_status == 201 and move_status == 409 and error_code(move_payload) == "INVALID_TRANSITION"
+                    check(f"transition matrix {source} to {target}", ok, str(move_payload))
         finally:
             fresh.stop()
 

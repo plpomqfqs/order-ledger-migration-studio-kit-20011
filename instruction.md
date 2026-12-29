@@ -39,6 +39,13 @@ GET /api/v2/migrations/orders/status is available before migration. It
 reports state not_started, zero counts, an empty quarantine list, total_cents
 zero, an empty checksum, and completed_at null.
 
+GET /api/v2/migrations/orders/preview is a dry run. Before migration it
+returns state preview with the same scanned, migrated, quarantined,
+quarantine, total_cents, and checksum values the real run will produce, with
+completed_at null and already_completed false. It creates no orders, appends
+no events, and leaves health migrated false. After migration it returns the
+completed report with already_completed true.
+
 POST /api/v2/migrations/orders/run requires X-Actor. A missing actor returns
 401 with code ACTOR_REQUIRED. The request body may be empty or an empty JSON
 object. Unknown fields return 400 with code INVALID_JSON.
@@ -83,6 +90,10 @@ code INVALID_CURSOR. An unknown status filter returns 400 with code
 INVALID_FILTER. The response contains orders, count for the returned page,
 and next_cursor, which is null on the last page. Following cursors must not
 repeat or skip an order.
+
+GET /api/v2/orders/summary returns total_orders, total_cents, by_status
+counts for all five canonical statuses, and by_currency counts. Before
+migration it returns 409 MIGRATION_REQUIRED.
 
 GET /api/v2/orders/{id} returns one canonical order or 404 with code
 ORDER_NOT_FOUND. A canonical order contains id, external_ref, customer_ref,
@@ -135,6 +146,12 @@ increments version by one, updates updated_at from the logical clock, and
 appends one ORDER_TRANSITION event.
 
 GET /api/v2/orders/{id}/ledger returns that order events in sequence order.
+GET /api/v2/ledger lists global events in sequence order. It supports
+order_id and type filters, limit from 1 to 100 with default 50, and after_seq
+for paging. The response contains events, count, and next_after_seq, which is
+null on the last page. Invalid limit or after_seq values return 400
+INVALID_PAGINATION. An unknown type returns 400 INVALID_FILTER. Before
+migration the global ledger list is empty.
 GET /api/v2/ledger/verify recomputes the full chain and returns valid, events,
 and head_hash. Before migration it returns valid true, zero events, and the
 genesis hash of 64 zero characters.
@@ -174,13 +191,25 @@ INVALID_TRANSITION in the legacy error shape.
 ## Operations console
 
 GET / serves an operations console from the Go process. It contains an actor
-input with id actor, a migration state region with id migration-state, a run
-button with id run-migration, a verify button with id verify-ledger, an
-orders table with id orders-table, a ledger result region with id
-ledger-result, and an alert region with role alert. The page script calls the
-migration status route on load, sends X-Actor when running migration, loads
-canonical orders after migration, and calls the ledger verify route from the
-verify button. Server errors surface in the alert region.
+input with id actor, a migration state region with id migration-state, a
+preview button with id preview-migration, a run button with id run-migration,
+a verify button with id verify-ledger, create fields with ids create-external,
+create-customer, create-currency, create-sku, create-quantity, create-price,
+create-discount, create-tax, and create-key, a create button with id
+create-order, filter controls with ids status-filter, currency-filter,
+apply-filters, and next-page, an orders table with id orders-table, a selected
+order region with id selected-order, transition controls with ids
+transition-status, transition-reason, and apply-transition, a ledger table
+with id ledger-table, a ledger result region with id ledger-result, a summary
+region with id order-summary, and an alert region with role alert.
+
+The page script calls migration status on load, calls preview from the preview
+button, sends X-Actor when running migration, and loads canonical orders and
+the summary after migration. Staff can filter and page orders, create an order
+with an idempotency key, select a row to load its ledger, and apply a
+transition using the selected version as If-Match. Successful writes refresh
+orders, summary, and the selected ledger. Server errors surface in the alert
+region. The verify button calls the ledger verify route.
 
 ## Verification
 

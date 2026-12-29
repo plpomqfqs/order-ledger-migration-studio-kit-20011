@@ -6,6 +6,7 @@ PASS Python imports are standard library only
 PASS container bases are pinned and inventoried
 PASS SPDX inventory has zero copyleft dependencies
 PASS MIT license and provenance grant are present
-license checks: 6 passed, 0 failed
+PASS OpenAPI contract and standard library patch applier are present
+license checks: 7 passed, 0 failed
 exit_code=0
 

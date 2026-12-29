@@ -29,10 +29,10 @@ index b7d7e12..b27622d 100644
  	log.Printf("order ledger listening on %s", server.Addr)
 diff --git a/workspace/internal/app/app_test.go b/workspace/internal/app/app_test.go
 new file mode 100644
-index 0000000..e71e7c4
+index 0000000..930be17
 --- /dev/null
 +++ b/workspace/internal/app/app_test.go
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,57 @@
 +package app
 +
 +import (
@@ -68,12 +68,34 @@ index 0000000..e71e7c4
 +		t.Fatalf("cents = %d err=%v", value, err)
 +	}
 +}
++
++func TestPreviewAndSummary(t *testing.T) {
++	service, err := New("")
++	if err != nil {
++		t.Fatal(err)
++	}
++	preview := service.previewMigration()
++	if preview.State != "preview" || preview.Migrated != 238 || len(service.events) != 0 {
++		t.Fatalf("preview = %+v events=%d", preview, len(service.events))
++	}
++	report, err := service.runMigration("ops")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if preview.Checksum != report.Checksum {
++		t.Fatalf("preview checksum %s report checksum %s", preview.Checksum, report.Checksum)
++	}
++	summary, err := service.summary()
++	if err != nil || summary.TotalOrders != 238 {
++		t.Fatalf("summary = %+v err=%v", summary, err)
++	}
++}
 diff --git a/workspace/internal/app/http.go b/workspace/internal/app/http.go
 new file mode 100644
-index 0000000..1cde641
+index 0000000..a4c00de
 --- /dev/null
 +++ b/workspace/internal/app/http.go
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,652 @@
 +package app
 +
 +import (
@@ -102,12 +124,15 @@ index 0000000..1cde641
 +	mux.HandleFunc("POST /api/v1/orders", h.legacyCreate)
 +	mux.HandleFunc("POST /api/v1/orders/{id}/transition", h.legacyTransition)
 +	mux.HandleFunc("GET /api/v2/migrations/orders/status", h.migrationStatus)
++	mux.HandleFunc("GET /api/v2/migrations/orders/preview", h.migrationPreview)
 +	mux.HandleFunc("POST /api/v2/migrations/orders/run", h.runMigration)
 +	mux.HandleFunc("GET /api/v2/orders", h.listOrders)
++	mux.HandleFunc("GET /api/v2/orders/summary", h.orderSummary)
 +	mux.HandleFunc("GET /api/v2/orders/{id}", h.getOrder)
 +	mux.HandleFunc("POST /api/v2/orders", h.createOrder)
 +	mux.HandleFunc("POST /api/v2/orders/{id}/transition", h.transition)
 +	mux.HandleFunc("GET /api/v2/orders/{id}/ledger", h.ledger)
++	mux.HandleFunc("GET /api/v2/ledger", h.ledgerList)
 +	mux.HandleFunc("GET /api/v2/ledger/verify", h.verify)
 +	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 +		id := strings.TrimSpace(r.Header.Get("X-Request-ID"))
@@ -199,6 +224,10 @@ index 0000000..1cde641
 +	send(w, 200, report)
 +}
 +
++func (h *handler) migrationPreview(w http.ResponseWriter, r *http.Request) {
++	send(w, 200, h.service.previewMigration())
++}
++
 +func (h *handler) runMigration(w http.ResponseWriter, r *http.Request) {
 +	actor, ok := requireActor(w, r)
 +	if !ok {
@@ -242,6 +271,15 @@ index 0000000..1cde641
 +		return
 +	}
 +	send(w, 200, map[string]any{"orders": rows, "count": len(rows), "next_cursor": next})
++}
++
++func (h *handler) orderSummary(w http.ResponseWriter, r *http.Request) {
++	summary, err := h.service.summary()
++	if err != nil {
++		sendFailure(w, err)
++		return
++	}
++	send(w, 200, summary)
 +}
 +
 +func (h *handler) getOrder(w http.ResponseWriter, r *http.Request) {
@@ -411,6 +449,33 @@ index 0000000..1cde641
 +	send(w, 200, map[string]any{"order_id": r.PathValue("id"), "events": events, "count": len(events)})
 +}
 +
++func (h *handler) ledgerList(w http.ResponseWriter, r *http.Request) {
++	limit := 50
++	if text := r.URL.Query().Get("limit"); text != "" {
++		value, err := strconv.Atoi(text)
++		if err != nil || value < 1 || value > 100 {
++			sendFailure(w, fail(400, "INVALID_PAGINATION", "limit must be an integer from 1 to 100"))
++			return
++		}
++		limit = value
++	}
++	afterSeq := 0
++	if text := r.URL.Query().Get("after_seq"); text != "" {
++		value, err := strconv.Atoi(text)
++		if err != nil || value < 0 {
++			sendFailure(w, fail(400, "INVALID_PAGINATION", "after_seq must be a non negative integer"))
++			return
++		}
++		afterSeq = value
++	}
++	events, next, err := h.service.ledgerList(r.URL.Query().Get("order_id"), r.URL.Query().Get("type"), afterSeq, limit)
++	if err != nil {
++		sendFailure(w, err)
++		return
++	}
++	send(w, 200, map[string]any{"events": events, "count": len(events), "next_after_seq": next})
++}
++
 +func (h *handler) verify(w http.ResponseWriter, r *http.Request) {
 +	h.service.mu.Lock()
 +	defer h.service.mu.Unlock()
@@ -501,7 +566,10 @@ index 0000000..1cde641
 +.card { background: #fffdf7; border: 1px solid #bfd0c9; padding: 1.1rem; margin: 1rem 0; border-radius: 6px; }
 +button { background: #0f766e; color: white; border: 0; padding: .65rem 1rem; border-radius: 4px; cursor: pointer; }
 +button + button { background: #475569; }
-+input { padding: .6rem; border: 1px solid #94a3b8; border-radius: 4px; }
++input, select { padding: .6rem; border: 1px solid #94a3b8; border-radius: 4px; margin: .2rem; }
++.fields { display: flex; flex-wrap: wrap; gap: .5rem; }
++.fields label { flex: 1 1 160px; }
++#orders-table tbody tr { cursor: pointer; }
 +table { border-collapse: collapse; width: 100%; }
 +td, th { border-bottom: 1px solid #dbe4df; padding: .45rem; text-align: left; }
 +#alert { color: #b91c1c; min-height: 1.4rem; }
@@ -515,14 +583,44 @@ index 0000000..1cde641
 +<section class="card">
 +<label for="actor">Actor</label>
 +<input id="actor" value="migration-desk">
++<button id="preview-migration" type="button">Preview migration</button>
 +<button id="run-migration" type="button">Run migration</button>
 +<button id="verify-ledger" type="button">Verify ledger</button>
 +<p id="migration-state">Checking migration state.</p>
 +<p id="ledger-result">No ledger check yet.</p>
++<p id="order-summary">Summary waits for migration.</p>
 +</section>
 +<section class="card">
++<h2>New canonical order</h2>
++<div class="fields">
++<label>External ref <input id="create-external" value="EXT-DESK-1"></label>
++<label>Customer ref <input id="create-customer" value="CUST-DESK"></label>
++<label>Currency <select id="create-currency"><option>EUR</option><option>USD</option></select></label>
++<label>SKU <input id="create-sku" value="LINEN-TOTE"></label>
++<label>Quantity <input id="create-quantity" type="number" min="1" value="1"></label>
++<label>Unit price cents <input id="create-price" type="number" min="0" value="2450"></label>
++<label>Discount cents <input id="create-discount" type="number" min="0" value="0"></label>
++<label>Tax bps <input id="create-tax" type="number" min="0" max="2000" value="825"></label>
++<label>Idempotency key <input id="create-key" value="desk-create-1"></label>
++</div>
++<button id="create-order" type="button">Create order</button>
++</section>
++<section class="card">
++<h2>Canonical orders</h2>
++<label>Status <select id="status-filter"><option value="">All</option><option>pending</option><option>authorized</option><option>shipped</option><option>cancelled</option><option>refunded</option></select></label>
++<label>Currency <select id="currency-filter"><option value="">All</option><option>USD</option><option>EUR</option><option>GBP</option></select></label>
++<button id="apply-filters" type="button">Apply filters</button>
++<button id="next-page" type="button">Next page</button>
 +<table id="orders-table">
 +<thead><tr><th>ID</th><th>External ref</th><th>Status</th><th>Currency</th><th>Total cents</th><th>Version</th></tr></thead>
++<tbody></tbody>
++</table>
++<p id="selected-order">Choose a row to see its events and move it through the state machine.</p>
++<label>Move to <select id="transition-status"><option>authorized</option><option>shipped</option><option>cancelled</option><option>refunded</option><option>pending</option></select></label>
++<label>Reason <input id="transition-reason" value="desk update"></label>
++<button id="apply-transition" type="button">Apply transition</button>
++<table id="ledger-table">
++<thead><tr><th>Seq</th><th>Type</th><th>From</th><th>To</th><th>Actor</th><th>Hash</th></tr></thead>
 +<tbody></tbody>
 +</table>
 +</section>
@@ -534,8 +632,32 @@ index 0000000..1cde641
 +  if (!response.ok) throw new Error(data.error && data.error.message ? data.error.message : 'Request failed');
 +  return data;
 +}
-+async function refreshOrders() {
-+  const data = await parse(await fetch('/api/v2/orders?limit=25'));
++let cursor = null;
++let chosen = null;
++async function refreshLedger(orderID) {
++  const data = await parse(await fetch('/api/v2/orders/' + encodeURIComponent(orderID) + '/ledger'));
++  const body = document.querySelector('#ledger-table tbody');
++  body.replaceChildren();
++  for (const event of data.events) {
++    const row = document.createElement('tr');
++    for (const value of [event.seq, event.type, event.from_status || 'none', event.to_status, event.actor, event.hash.slice(0, 12)]) {
++      const cell = document.createElement('td');
++      cell.textContent = String(value);
++      row.appendChild(cell);
++    }
++    body.appendChild(row);
++  }
++}
++async function refreshOrders(pageCursor) {
++  const params = new URLSearchParams({limit: '25'});
++  const status = document.getElementById('status-filter').value;
++  const currency = document.getElementById('currency-filter').value;
++  if (status) params.set('status', status);
++  if (currency) params.set('currency', currency);
++  if (pageCursor) params.set('cursor', pageCursor);
++  const data = await parse(await fetch('/api/v2/orders?' + params.toString()));
++  cursor = data.next_cursor;
++  document.getElementById('next-page').disabled = !cursor;
 +  const body = document.querySelector('#orders-table tbody');
 +  body.replaceChildren();
 +  for (const order of data.orders) {
@@ -545,14 +667,30 @@ index 0000000..1cde641
 +      cell.textContent = String(value);
 +      row.appendChild(cell);
 +    }
++    row.onclick = async () => {
++      chosen = order;
++      document.getElementById('selected-order').textContent = 'Selected ' + order.id + ' version ' + order.version + ' status ' + order.status + '.';
++      try { await refreshLedger(order.id); } catch (error) { alertBox.textContent = error.message; }
++    };
 +    body.appendChild(row);
 +  }
++}
++async function refreshSummary() {
++  const data = await parse(await fetch('/api/v2/orders/summary'));
++  document.getElementById('order-summary').textContent = 'Canonical orders ' + data.total_orders + ', total cents ' + data.total_cents + '.';
 +}
 +async function refreshStatus() {
 +  const data = await parse(await fetch('/api/v2/migrations/orders/status'));
 +  document.getElementById('migration-state').textContent = 'State ' + data.state + ', migrated ' + data.migrated + ', quarantined ' + data.quarantined + '.';
-+  if (data.state === 'completed') await refreshOrders();
++  if (data.state === 'completed') { await refreshOrders(); await refreshSummary(); }
 +}
++document.getElementById('preview-migration').onclick = async () => {
++  try {
++    alertBox.textContent = '';
++    const data = await parse(await fetch('/api/v2/migrations/orders/preview'));
++    document.getElementById('migration-state').textContent = 'Preview scanned ' + data.scanned + ', would migrate ' + data.migrated + ', quarantine ' + data.quarantined + '.';
++  } catch (error) { alertBox.textContent = error.message; }
++};
 +document.getElementById('run-migration').onclick = async () => {
 +  try {
 +    alertBox.textContent = '';
@@ -562,6 +700,41 @@ index 0000000..1cde641
 +      body: '{}'
 +    }));
 +    await refreshStatus();
++  } catch (error) { alertBox.textContent = error.message; }
++};
++document.getElementById('apply-filters').onclick = async () => {
++  try { alertBox.textContent = ''; await refreshOrders(); } catch (error) { alertBox.textContent = error.message; }
++};
++document.getElementById('next-page').onclick = async () => {
++  try { alertBox.textContent = ''; if (cursor) await refreshOrders(cursor); } catch (error) { alertBox.textContent = error.message; }
++};
++document.getElementById('create-order').onclick = async () => {
++  try {
++    alertBox.textContent = '';
++    const payload = {
++      external_ref: document.getElementById('create-external').value,
++      customer_ref: document.getElementById('create-customer').value,
++      currency: document.getElementById('create-currency').value,
++      items: [{sku: document.getElementById('create-sku').value, quantity: Number(document.getElementById('create-quantity').value), unit_price_cents: Number(document.getElementById('create-price').value)}],
++      discount_cents: Number(document.getElementById('create-discount').value),
++      tax_bps: Number(document.getElementById('create-tax').value)
++    };
++    chosen = await parse(await fetch('/api/v2/orders', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Actor': document.getElementById('actor').value, 'Idempotency-Key': document.getElementById('create-key').value}, body: JSON.stringify(payload)}));
++    document.getElementById('selected-order').textContent = 'Created ' + chosen.id + ' total ' + chosen.total_cents + ' cents.';
++    await refreshOrders();
++    await refreshSummary();
++    await refreshLedger(chosen.id);
++  } catch (error) { alertBox.textContent = error.message; }
++};
++document.getElementById('apply-transition').onclick = async () => {
++  try {
++    alertBox.textContent = '';
++    if (!chosen) throw new Error('Choose an order first');
++    chosen = await parse(await fetch('/api/v2/orders/' + encodeURIComponent(chosen.id) + '/transition', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Actor': document.getElementById('actor').value, 'If-Match': String(chosen.version)}, body: JSON.stringify({to_status: document.getElementById('transition-status').value, reason: document.getElementById('transition-reason').value})}));
++    document.getElementById('selected-order').textContent = 'Selected ' + chosen.id + ' version ' + chosen.version + ' status ' + chosen.status + '.';
++    await refreshOrders();
++    await refreshSummary();
++    await refreshLedger(chosen.id);
 +  } catch (error) { alertBox.textContent = error.message; }
 +};
 +document.getElementById('verify-ledger').onclick = async () => {
@@ -577,10 +750,10 @@ index 0000000..1cde641
 +</html>`
 diff --git a/workspace/internal/app/journal.go b/workspace/internal/app/journal.go
 new file mode 100644
-index 0000000..14943b3
+index 0000000..c99780f
 --- /dev/null
 +++ b/workspace/internal/app/journal.go
-@@ -0,0 +1,641 @@
+@@ -0,0 +1,712 @@
 +package app
 +
 +import (
@@ -837,21 +1010,20 @@ index 0000000..14943b3
 +	return event
 +}
 +
-+func (s *Service) runMigration(actor string) (migrationReport, error) {
-+	s.mu.Lock()
-+	defer s.mu.Unlock()
-+	if s.migratedLocked() {
-+		report := s.report
-+		report.AlreadyCompleted = true
-+		return report, nil
-+	}
-+	snap := s.snapshotLocked()
++type migrationPlan struct {
++	orders     []order
++	quarantine []quarantineRow
++	scanned    int
++	total      int64
++	checksum   string
++}
++
++func (s *Service) planMigrationLocked() migrationPlan {
 +	rows := append([]legacy.Order(nil), s.legacy...)
 +	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 +	seen := map[string]bool{}
 +	quarantine := []quarantineRow{}
 +	createdOrders := []order{}
-+	createdEvents := []ledgerEvent{}
 +	var total int64
 +	for _, row := range rows {
 +		status, known := statusByCode[strings.ToUpper(row.StatusCode)]
@@ -891,19 +1063,14 @@ index 0000000..14943b3
 +			continue
 +		}
 +		seen[row.ExternalRef] = true
-+		at := s.tickLocked()
 +		canonical := order{
 +			ID: row.ID, ExternalRef: row.ExternalRef, CustomerRef: row.CustomerRef,
 +			Status: status, Currency: strings.ToUpper(row.Currency), Items: items,
 +			SubtotalCents: subtotal, DiscountCents: discount, TaxCents: tax,
 +			ShippingCents: shipping, TotalCents: subtotal - discount + tax + shipping,
-+			Version: 1, CreatedAt: created.UTC().Format(time.RFC3339), UpdatedAt: at,
++			Version: 1, CreatedAt: created.UTC().Format(time.RFC3339),
 +		}
-+		copy := canonical
-+		s.orders = append(s.orders, &copy)
-+		event := s.newEventLocked(canonical.ID, "ORDER_MIGRATED", "", status, actor, "legacy migration", at)
 +		createdOrders = append(createdOrders, canonical)
-+		createdEvents = append(createdEvents, event)
 +		total += canonical.TotalCents
 +	}
 +	byID := append([]order(nil), createdOrders...)
@@ -913,12 +1080,44 @@ index 0000000..14943b3
 +		lines = append(lines, strings.Join([]string{item.ID, item.ExternalRef, item.Status, fmt.Sprint(item.TotalCents), item.CreatedAt}, "|"))
 +	}
 +	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
-+	completedAt := s.tickLocked()
-+	s.report = migrationReport{
-+		State: "completed", Scanned: len(rows), Migrated: len(createdOrders),
-+		Quarantined: len(quarantine), Quarantine: quarantine, TotalCents: total,
-+		Checksum: hex.EncodeToString(sum[:]), CompletedAt: &completedAt,
++	return migrationPlan{orders: createdOrders, quarantine: quarantine, scanned: len(rows), total: total, checksum: hex.EncodeToString(sum[:])}
++}
++
++func (s *Service) previewMigration() migrationReport {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.migratedLocked() {
++		report := s.report
++		report.AlreadyCompleted = true
++		return report
 +	}
++	plan := s.planMigrationLocked()
++	return migrationReport{State: "preview", Scanned: plan.scanned, Migrated: len(plan.orders), Quarantined: len(plan.quarantine), Quarantine: plan.quarantine, TotalCents: plan.total, Checksum: plan.checksum}
++}
++
++func (s *Service) runMigration(actor string) (migrationReport, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.migratedLocked() {
++		report := s.report
++		report.AlreadyCompleted = true
++		return report, nil
++	}
++	snap := s.snapshotLocked()
++	plan := s.planMigrationLocked()
++	createdOrders := []order{}
++	createdEvents := []ledgerEvent{}
++	for _, canonical := range plan.orders {
++		at := s.tickLocked()
++		canonical.UpdatedAt = at
++		copy := canonical
++		s.orders = append(s.orders, &copy)
++		event := s.newEventLocked(canonical.ID, "ORDER_MIGRATED", "", canonical.Status, actor, "legacy migration", at)
++		createdOrders = append(createdOrders, canonical)
++		createdEvents = append(createdEvents, event)
++	}
++	completedAt := s.tickLocked()
++	s.report = migrationReport{State: "completed", Scanned: plan.scanned, Migrated: len(createdOrders), Quarantined: len(plan.quarantine), Quarantine: plan.quarantine, TotalCents: plan.total, Checksum: plan.checksum, CompletedAt: &completedAt}
 +	record := journalRecord{Kind: "migration", Report: &s.report, Orders: createdOrders, Events: createdEvents}
 +	if err := s.appendLocked(record, snap); err != nil {
 +		return migrationReport{}, err
@@ -1073,6 +1272,51 @@ index 0000000..14943b3
 +		return order{}, err
 +	}
 +	return copy, nil
++}
++
++type orderSummary struct {
++	TotalOrders int            `json:"total_orders"`
++	TotalCents  int64          `json:"total_cents"`
++	ByStatus    map[string]int `json:"by_status"`
++	ByCurrency  map[string]int `json:"by_currency"`
++}
++
++func (s *Service) summary() (orderSummary, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.migratedLocked() {
++		return orderSummary{}, fail(409, "MIGRATION_REQUIRED", "run the order migration before reading the canonical summary")
++	}
++	result := orderSummary{ByStatus: map[string]int{"pending": 0, "authorized": 0, "shipped": 0, "cancelled": 0, "refunded": 0}, ByCurrency: map[string]int{}}
++	for _, item := range s.orders {
++		result.TotalOrders++
++		result.TotalCents += item.TotalCents
++		result.ByStatus[item.Status]++
++		result.ByCurrency[item.Currency]++
++	}
++	return result, nil
++}
++
++func (s *Service) ledgerList(orderID, eventType string, afterSeq, limit int) ([]ledgerEvent, *int, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if eventType != "" && eventType != "ORDER_MIGRATED" && eventType != "ORDER_CREATED" && eventType != "ORDER_TRANSITION" {
++		return nil, nil, fail(400, "INVALID_FILTER", "type filter is not a ledger event type")
++	}
++	rows := []ledgerEvent{}
++	for _, event := range s.events {
++		if event.Seq <= afterSeq || (orderID != "" && event.OrderID != orderID) || (eventType != "" && event.Type != eventType) {
++			continue
++		}
++		rows = append(rows, event)
++	}
++	var next *int
++	if len(rows) > limit {
++		value := rows[limit-1].Seq
++		next = &value
++		rows = rows[:limit]
++	}
++	return rows, next, nil
 +}
 +
 +func legacyShape(item order) legacy.Order {

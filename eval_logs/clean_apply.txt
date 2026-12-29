@@ -1,0 +1,273 @@
+$ PATH=<restricted-bin> bash -c 'command -v patch; command -v git; command -v python3; command -v go'
+patch=absent
+git=absent
+<restricted-bin>/python3
+<restricted-bin>/go
+exit_code=0
+
+$ PATH=<restricted-bin> bash solution/solve.sh
+applied workspace/cmd/server/main.go
+applied workspace/internal/domain/order.go
+applied workspace/internal/domain/order_test.go
+applied workspace/internal/httpapi/server.go
+applied workspace/internal/httpapi/server_test.go
+applied workspace/internal/legacy/seed.go
+applied workspace/internal/legacy/seed_test.go
+applied workspace/internal/store/store.go
+applied workspace/internal/store/store_test.go
+solution files processed: 9
+Reference solution applied.
+exit_code=0
+
+$ PATH=<restricted-bin> cd workspace && go test ./...
+?   	orderledger/cmd/server	[no test files]
+ok  	orderledger/internal/domain	0.003s
+ok  	orderledger/internal/httpapi	0.003s
+ok  	orderledger/internal/legacy	0.003s
+ok  	orderledger/internal/store	0.022s
+exit_code=0
+
+$ PATH=<restricted-bin> bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS migration preview matches actual run
+PASS health reports migrated
+PASS migration rerun is idempotent
+PASS migration preview after completion
+PASS migration ledger event count
+PASS migration checksum recomputes
+PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
+PASS half cent migration rounding
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+PASS legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+PASS idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+PASS global ledger after canonical writes
+PASS global ledger filters
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+PASS legacy invalid transition rejected
+timing list_100_seconds=0.0004 detail_25_seconds=0.0062
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+PASS restart keeps ledger
+PASS legacy duplicate rejected before migration
+PASS legacy create before migration
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+PASS pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+PASS transition matrix shipped to pending
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 108 passed, 0 failed
+exit_code=0
+
+$ PATH=<restricted-bin> bash solution/alt_impl/apply_alt_impl.sh
+applied workspace/cmd/server/main.go
+applied workspace/internal/app/app_test.go
+applied workspace/internal/app/http.go
+applied workspace/internal/app/journal.go
+applied workspace/internal/app/types.go
+applied workspace/internal/legacy/seed.go
+applied workspace/internal/legacy/seed_test.go
+solution files processed: 7
+Alternative solution applied.
+exit_code=0
+
+$ PATH=<restricted-bin> cd workspace && go test ./...
+?   	orderledger/cmd/server	[no test files]
+ok  	orderledger/internal/app	0.010s
+ok  	orderledger/internal/legacy	0.002s
+exit_code=0
+
+$ PATH=<restricted-bin> bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS migration preview is a dry run
+PASS migration preview does not mutate state
+PASS canonical summary gated before migration
+PASS global ledger empty before migration
+PASS global ledger rejects invalid limit
+PASS global ledger rejects unknown type
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS migration preview matches actual run
+PASS health reports migrated
+PASS migration rerun is idempotent
+PASS migration preview after completion
+PASS migration ledger event count
+PASS migration checksum recomputes
+PASS migration total recomputes
+PASS canonical summary recomputes
+PASS global ledger paging
+PASS half cent migration rounding
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+PASS legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+PASS idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+PASS global ledger after canonical writes
+PASS global ledger filters
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+PASS legacy invalid transition rejected
+timing list_100_seconds=0.0005 detail_25_seconds=0.0058
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+PASS restart keeps ledger
+PASS legacy duplicate rejected before migration
+PASS legacy create before migration
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+PASS pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+PASS transition matrix pending to pending
+PASS transition matrix pending to authorized
+PASS transition matrix pending to shipped
+PASS transition matrix pending to cancelled
+PASS transition matrix pending to refunded
+PASS transition matrix authorized to pending
+PASS transition matrix authorized to authorized
+PASS transition matrix authorized to shipped
+PASS transition matrix authorized to cancelled
+PASS transition matrix authorized to refunded
+PASS transition matrix shipped to pending
+PASS transition matrix shipped to authorized
+PASS transition matrix shipped to shipped
+PASS transition matrix shipped to cancelled
+PASS transition matrix shipped to refunded
+PASS transition matrix cancelled to pending
+PASS transition matrix cancelled to authorized
+PASS transition matrix cancelled to shipped
+PASS transition matrix cancelled to cancelled
+PASS transition matrix cancelled to refunded
+PASS transition matrix refunded to pending
+PASS transition matrix refunded to authorized
+PASS transition matrix refunded to shipped
+PASS transition matrix refunded to cancelled
+PASS transition matrix refunded to refunded
+behavior checks: 108 passed, 0 failed
+exit_code=0
+
