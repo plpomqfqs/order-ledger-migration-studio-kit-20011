@@ -1,0 +1,1574 @@
+diff --git a/workspace/cmd/server/main.go b/workspace/cmd/server/main.go
+index b7d7e12..b27622d 100644
+--- a/workspace/cmd/server/main.go
++++ b/workspace/cmd/server/main.go
+@@ -7,7 +7,7 @@ import (
+ 	"os"
+ 	"time"
+ 
+-	"orderledger/internal/legacy"
++	"orderledger/internal/app"
+ )
+ 
+ func main() {
+@@ -29,10 +29,13 @@ func main() {
+ 		}
+ 		return
+ 	}
+-
++	service, err := app.New(os.Getenv("ORDER_LEDGER_DATA_FILE"))
++	if err != nil {
++		log.Fatal(err)
++	}
+ 	server := &http.Server{
+ 		Addr:              ":" + port,
+-		Handler:           legacy.NewService().Routes(),
++		Handler:           service.Routes(),
+ 		ReadHeaderTimeout: 5 * time.Second,
+ 	}
+ 	log.Printf("order ledger listening on %s", server.Addr)
+diff --git a/workspace/internal/app/app_test.go b/workspace/internal/app/app_test.go
+new file mode 100644
+index 0000000..e71e7c4
+--- /dev/null
++++ b/workspace/internal/app/app_test.go
+@@ -0,0 +1,35 @@
++package app
++
++import (
++	"path/filepath"
++	"testing"
++)
++
++func TestJournalReplay(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "ledger.journal")
++	service, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	report, err := service.runMigration("ops")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if report.Migrated != 238 || report.Quarantined != 2 {
++		t.Fatalf("report = %+v", report)
++	}
++	reloaded, err := New(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(reloaded.orders) != 238 || len(reloaded.events) != 238 {
++		t.Fatalf("reloaded orders=%d events=%d", len(reloaded.orders), len(reloaded.events))
++	}
++}
++
++func TestDecimalRounding(t *testing.T) {
++	value, err := centsFromDecimal("19.995")
++	if err != nil || value != 2000 {
++		t.Fatalf("cents = %d err=%v", value, err)
++	}
++}
+diff --git a/workspace/internal/app/http.go b/workspace/internal/app/http.go
+new file mode 100644
+index 0000000..1cde641
+--- /dev/null
++++ b/workspace/internal/app/http.go
+@@ -0,0 +1,501 @@
++package app
++
++import (
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"strconv"
++	"strings"
++	"sync/atomic"
++)
++
++type handler struct {
++	service *Service
++	seq     atomic.Int64
++}
++
++func (s *Service) Routes() http.Handler {
++	h := &handler{service: s}
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /health", h.health)
++	mux.HandleFunc("GET /", h.console)
++	mux.HandleFunc("GET /api/v1/orders", h.legacyList)
++	mux.HandleFunc("GET /api/v1/orders/{id}", h.legacyGet)
++	mux.HandleFunc("POST /api/v1/orders", h.legacyCreate)
++	mux.HandleFunc("POST /api/v1/orders/{id}/transition", h.legacyTransition)
++	mux.HandleFunc("GET /api/v2/migrations/orders/status", h.migrationStatus)
++	mux.HandleFunc("POST /api/v2/migrations/orders/run", h.runMigration)
++	mux.HandleFunc("GET /api/v2/orders", h.listOrders)
++	mux.HandleFunc("GET /api/v2/orders/{id}", h.getOrder)
++	mux.HandleFunc("POST /api/v2/orders", h.createOrder)
++	mux.HandleFunc("POST /api/v2/orders/{id}/transition", h.transition)
++	mux.HandleFunc("GET /api/v2/orders/{id}/ledger", h.ledger)
++	mux.HandleFunc("GET /api/v2/ledger/verify", h.verify)
++	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		id := strings.TrimSpace(r.Header.Get("X-Request-ID"))
++		if id == "" {
++			id = fmt.Sprintf("alt-req-%06d", h.seq.Add(1))
++		}
++		w.Header().Set("X-Request-ID", id)
++		mux.ServeHTTP(w, r)
++	})
++}
++
++func send(w http.ResponseWriter, status int, value any) {
++	w.Header().Set("Content-Type", "application/json")
++	w.WriteHeader(status)
++	_ = json.NewEncoder(w).Encode(value)
++}
++
++func sendFailure(w http.ResponseWriter, err error) {
++	var f *failure
++	if errors.As(err, &f) {
++		send(w, f.status, map[string]any{"error": map[string]string{"code": f.code, "message": f.message}})
++		return
++	}
++	send(w, 500, map[string]any{"error": map[string]string{"code": "INTERNAL_ERROR", "message": "internal error"}})
++}
++
++func sendLegacyFailure(w http.ResponseWriter, err error) {
++	var f *failure
++	if errors.As(err, &f) {
++		send(w, f.status, map[string]string{"error": f.message, "code": f.code})
++		return
++	}
++	send(w, 500, map[string]string{"error": "internal error", "code": "INTERNAL_ERROR"})
++}
++
++func strictDecode(w http.ResponseWriter, r *http.Request, target any, legacyShape bool) bool {
++	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
++	decoder.DisallowUnknownFields()
++	err := decoder.Decode(target)
++	if err == nil {
++		err = decoder.Decode(&struct{}{})
++		if err == io.EOF {
++			return true
++		}
++	}
++	failure := fail(400, "INVALID_JSON", "request body is not valid for this route")
++	if legacyShape {
++		sendLegacyFailure(w, failure)
++	} else {
++		sendFailure(w, failure)
++	}
++	return false
++}
++
++func requireActor(w http.ResponseWriter, r *http.Request) (string, bool) {
++	actor := strings.TrimSpace(r.Header.Get("X-Actor"))
++	if actor == "" {
++		sendFailure(w, fail(401, "ACTOR_REQUIRED", "X-Actor header is required"))
++		return "", false
++	}
++	if len(actor) > 80 {
++		sendFailure(w, fail(422, "VALIDATION_FAILED", "X-Actor is too long"))
++		return "", false
++	}
++	return actor, true
++}
++
++func (h *handler) health(w http.ResponseWriter, r *http.Request) {
++	h.service.mu.Lock()
++	migrated := h.service.migratedLocked()
++	h.service.mu.Unlock()
++	send(w, 200, map[string]any{"status": "ok", "service": "order-ledger", "migrated": migrated})
++}
++
++func (h *handler) console(w http.ResponseWriter, r *http.Request) {
++	if r.URL.Path != "/" {
++		sendFailure(w, fail(404, "NOT_FOUND", "route not found"))
++		return
++	}
++	w.Header().Set("Content-Type", "text/html; charset=utf-8")
++	_, _ = io.WriteString(w, consolePage)
++}
++
++func (h *handler) migrationStatus(w http.ResponseWriter, r *http.Request) {
++	h.service.mu.Lock()
++	report := h.service.report
++	report.AlreadyCompleted = false
++	h.service.mu.Unlock()
++	send(w, 200, report)
++}
++
++func (h *handler) runMigration(w http.ResponseWriter, r *http.Request) {
++	actor, ok := requireActor(w, r)
++	if !ok {
++		return
++	}
++	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
++	if err != nil {
++		sendFailure(w, fail(400, "INVALID_JSON", "request body could not be read"))
++		return
++	}
++	if strings.TrimSpace(string(raw)) != "" {
++		var body struct{}
++		decoder := json.NewDecoder(strings.NewReader(string(raw)))
++		decoder.DisallowUnknownFields()
++		if err := decoder.Decode(&body); err != nil {
++			sendFailure(w, fail(400, "INVALID_JSON", "migration body must be empty or an empty object"))
++			return
++		}
++	}
++	report, err := h.service.runMigration(actor)
++	if err != nil {
++		sendFailure(w, err)
++		return
++	}
++	send(w, 200, report)
++}
++
++func (h *handler) listOrders(w http.ResponseWriter, r *http.Request) {
++	limit := 50
++	if text := r.URL.Query().Get("limit"); text != "" {
++		value, err := strconv.Atoi(text)
++		if err != nil || value < 1 || value > 100 {
++			sendFailure(w, fail(400, "INVALID_PAGINATION", "limit must be an integer from 1 to 100"))
++			return
++		}
++		limit = value
++	}
++	rows, next, err := h.service.listOrders(r.URL.Query().Get("status"), r.URL.Query().Get("currency"), r.URL.Query().Get("cursor"), limit)
++	if err != nil {
++		sendFailure(w, err)
++		return
++	}
++	send(w, 200, map[string]any{"orders": rows, "count": len(rows), "next_cursor": next})
++}
++
++func (h *handler) getOrder(w http.ResponseWriter, r *http.Request) {
++	h.service.mu.Lock()
++	defer h.service.mu.Unlock()
++	if !h.service.migratedLocked() {
++		sendFailure(w, fail(409, "MIGRATION_REQUIRED", "run the order migration before reading canonical orders"))
++		return
++	}
++	found := h.service.findOrder(r.PathValue("id"))
++	if found == nil {
++		sendFailure(w, fail(404, "ORDER_NOT_FOUND", "order not found"))
++		return
++	}
++	send(w, 200, *found)
++}
++
++type createBody struct {
++	ExternalRef   string     `json:"external_ref"`
++	CustomerRef   string     `json:"customer_ref"`
++	Currency      string     `json:"currency"`
++	Items         []lineItem `json:"items"`
++	DiscountCents *int64     `json:"discount_cents"`
++	TaxBPS        *int64     `json:"tax_bps"`
++}
++
++func (h *handler) createOrder(w http.ResponseWriter, r *http.Request) {
++	actor, ok := requireActor(w, r)
++	if !ok {
++		return
++	}
++	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
++	if key == "" {
++		sendFailure(w, fail(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required"))
++		return
++	}
++	if len(key) < 8 || len(key) > 128 {
++		sendFailure(w, fail(400, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key must contain 8 to 128 characters"))
++		return
++	}
++	var body createBody
++	if !strictDecode(w, r, &body, false) {
++		return
++	}
++	discount, taxBPS := int64(0), int64(825)
++	if body.DiscountCents != nil {
++		discount = *body.DiscountCents
++	}
++	if body.TaxBPS != nil {
++		taxBPS = *body.TaxBPS
++	}
++	invalid := ""
++	var subtotal int64
++	seen := map[string]bool{}
++	switch {
++	case !refPattern.MatchString(body.ExternalRef):
++		invalid = "external_ref has an invalid shape"
++	case !refPattern.MatchString(body.CustomerRef):
++		invalid = "customer_ref has an invalid shape"
++	case body.Currency != "USD" && body.Currency != "EUR":
++		invalid = "currency must be USD or EUR"
++	case len(body.Items) < 1 || len(body.Items) > 50:
++		invalid = "items must contain 1 to 50 rows"
++	}
++	if invalid == "" {
++		for _, item := range body.Items {
++			if !skuPattern.MatchString(item.SKU) {
++				invalid = "item sku has an invalid shape"
++				break
++			}
++			if seen[item.SKU] {
++				invalid = "item skus must be unique in one order"
++				break
++			}
++			seen[item.SKU] = true
++			if item.Quantity < 1 || item.Quantity > 999 {
++				invalid = "item quantity must be 1 to 999"
++				break
++			}
++			if item.UnitPriceCents < 0 || item.UnitPriceCents > 100000000 {
++				invalid = "item unit_price_cents is out of range"
++				break
++			}
++			subtotal += int64(item.Quantity) * item.UnitPriceCents
++		}
++	}
++	if invalid == "" && (discount < 0 || discount > subtotal) {
++		invalid = "discount_cents cannot exceed the subtotal"
++	}
++	if invalid == "" && (taxBPS < 0 || taxBPS > 2000) {
++		invalid = "tax_bps must be 0 to 2000"
++	}
++	if invalid != "" {
++		sendFailure(w, fail(422, "VALIDATION_FAILED", invalid))
++		return
++	}
++	created, replay, err := h.service.createOrder(actor, key, createInput{
++		ExternalRef: body.ExternalRef, CustomerRef: body.CustomerRef, Currency: body.Currency,
++		Items: body.Items, DiscountCents: discount, TaxBPS: taxBPS,
++	})
++	if err != nil {
++		sendFailure(w, err)
++		return
++	}
++	status := 201
++	if replay {
++		status = 200
++	}
++	send(w, status, created)
++}
++
++func (h *handler) transition(w http.ResponseWriter, r *http.Request) {
++	actor, ok := requireActor(w, r)
++	if !ok {
++		return
++	}
++	raw := strings.TrimSpace(r.Header.Get("If-Match"))
++	if raw == "" {
++		sendFailure(w, fail(428, "VERSION_REQUIRED", "If-Match header is required"))
++		return
++	}
++	version, err := strconv.Atoi(strings.Trim(raw, "\""))
++	if err != nil || version < 1 {
++		sendFailure(w, fail(400, "INVALID_VERSION", "If-Match must be a positive integer version"))
++		return
++	}
++	var body struct {
++		ToStatus string `json:"to_status"`
++		Reason   string `json:"reason"`
++	}
++	if !strictDecode(w, r, &body, false) {
++		return
++	}
++	if _, ok := codeByStatus[body.ToStatus]; !ok {
++		sendFailure(w, fail(422, "VALIDATION_FAILED", "to_status is not a canonical status"))
++		return
++	}
++	if len(body.Reason) > 200 {
++		sendFailure(w, fail(422, "VALIDATION_FAILED", "reason is too long"))
++		return
++	}
++	updated, err := h.service.transition(r.PathValue("id"), actor, body.ToStatus, body.Reason, &version)
++	if err != nil {
++		sendFailure(w, err)
++		return
++	}
++	send(w, 200, updated)
++}
++
++func (h *handler) ledger(w http.ResponseWriter, r *http.Request) {
++	h.service.mu.Lock()
++	defer h.service.mu.Unlock()
++	if !h.service.migratedLocked() {
++		sendFailure(w, fail(409, "MIGRATION_REQUIRED", "run the order migration before reading the ledger"))
++		return
++	}
++	if h.service.findOrder(r.PathValue("id")) == nil {
++		sendFailure(w, fail(404, "ORDER_NOT_FOUND", "order not found"))
++		return
++	}
++	events := []ledgerEvent{}
++	for _, event := range h.service.events {
++		if event.OrderID == r.PathValue("id") {
++			events = append(events, event)
++		}
++	}
++	send(w, 200, map[string]any{"order_id": r.PathValue("id"), "events": events, "count": len(events)})
++}
++
++func (h *handler) verify(w http.ResponseWriter, r *http.Request) {
++	h.service.mu.Lock()
++	defer h.service.mu.Unlock()
++	prev := genesis
++	valid := true
++	for i, event := range h.service.events {
++		if event.Seq != i+1 || event.PrevHash != prev || digestEvent(event) != event.Hash {
++			valid = false
++			break
++		}
++		prev = event.Hash
++	}
++	send(w, 200, map[string]any{"valid": valid, "events": len(h.service.events), "head_hash": prev})
++}
++
++func (h *handler) legacyList(w http.ResponseWriter, r *http.Request) {
++	rows := h.service.legacyList()
++	send(w, 200, map[string]any{"orders": rows, "count": len(rows)})
++}
++
++func (h *handler) legacyGet(w http.ResponseWriter, r *http.Request) {
++	for _, row := range h.service.legacyList() {
++		if row.ID == r.PathValue("id") {
++			send(w, 200, row)
++			return
++		}
++	}
++	sendLegacyFailure(w, fail(404, "ORDER_NOT_FOUND", "order not found"))
++}
++
++func (h *handler) legacyCreate(w http.ResponseWriter, r *http.Request) {
++	var body struct {
++		ExternalRef string `json:"external_ref"`
++		CustomerRef string `json:"customer_ref"`
++		StatusCode  string `json:"status_code"`
++		Currency    string `json:"currency"`
++		Total       string `json:"total"`
++		CreatedAt   string `json:"created_at"`
++	}
++	if !strictDecode(w, r, &body, true) {
++		return
++	}
++	if body.StatusCode == "" {
++		body.StatusCode = "P"
++	}
++	if body.Currency == "" {
++		body.Currency = "USD"
++	}
++	if !refPattern.MatchString(body.ExternalRef) || !refPattern.MatchString(body.CustomerRef) || !currencyPattern.MatchString(body.Currency) {
++		sendLegacyFailure(w, fail(422, "VALIDATION_FAILED", "legacy order fields have an invalid shape"))
++		return
++	}
++	created, err := h.service.legacyCreate(legacyInput{
++		ExternalRef: body.ExternalRef, CustomerRef: body.CustomerRef, StatusCode: body.StatusCode,
++		Currency: body.Currency, Total: body.Total, CreatedAt: body.CreatedAt,
++	})
++	if err != nil {
++		sendLegacyFailure(w, err)
++		return
++	}
++	send(w, 201, created)
++}
++
++func (h *handler) legacyTransition(w http.ResponseWriter, r *http.Request) {
++	var body struct {
++		StatusCode string `json:"status_code"`
++	}
++	if !strictDecode(w, r, &body, true) {
++		return
++	}
++	updated, err := h.service.legacyTransition(r.PathValue("id"), body.StatusCode)
++	if err != nil {
++		sendLegacyFailure(w, err)
++		return
++	}
++	send(w, 200, updated)
++}
++
++const consolePage = `<!doctype html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>Ledger migration desk</title>
++<style>
++body { margin: 0; font-family: Georgia, serif; background: #eef3f1; color: #12312b; }
++main { width: min(940px, calc(100% - 2rem)); margin: 2rem auto; }
++.card { background: #fffdf7; border: 1px solid #bfd0c9; padding: 1.1rem; margin: 1rem 0; border-radius: 6px; }
++button { background: #0f766e; color: white; border: 0; padding: .65rem 1rem; border-radius: 4px; cursor: pointer; }
++button + button { background: #475569; }
++input { padding: .6rem; border: 1px solid #94a3b8; border-radius: 4px; }
++table { border-collapse: collapse; width: 100%; }
++td, th { border-bottom: 1px solid #dbe4df; padding: .45rem; text-align: left; }
++#alert { color: #b91c1c; min-height: 1.4rem; }
++</style>
++</head>
++<body>
++<main>
++<h1>Ledger migration desk</h1>
++<p>Canonical orders appear after the legacy rows have been migrated and quarantined rows have been separated.</p>
++<div id="alert" role="alert"></div>
++<section class="card">
++<label for="actor">Actor</label>
++<input id="actor" value="migration-desk">
++<button id="run-migration" type="button">Run migration</button>
++<button id="verify-ledger" type="button">Verify ledger</button>
++<p id="migration-state">Checking migration state.</p>
++<p id="ledger-result">No ledger check yet.</p>
++</section>
++<section class="card">
++<table id="orders-table">
++<thead><tr><th>ID</th><th>External ref</th><th>Status</th><th>Currency</th><th>Total cents</th><th>Version</th></tr></thead>
++<tbody></tbody>
++</table>
++</section>
++</main>
++<script>
++const alertBox = document.getElementById('alert');
++async function parse(response) {
++  const data = await response.json();
++  if (!response.ok) throw new Error(data.error && data.error.message ? data.error.message : 'Request failed');
++  return data;
++}
++async function refreshOrders() {
++  const data = await parse(await fetch('/api/v2/orders?limit=25'));
++  const body = document.querySelector('#orders-table tbody');
++  body.replaceChildren();
++  for (const order of data.orders) {
++    const row = document.createElement('tr');
++    for (const value of [order.id, order.external_ref, order.status, order.currency, order.total_cents, order.version]) {
++      const cell = document.createElement('td');
++      cell.textContent = String(value);
++      row.appendChild(cell);
++    }
++    body.appendChild(row);
++  }
++}
++async function refreshStatus() {
++  const data = await parse(await fetch('/api/v2/migrations/orders/status'));
++  document.getElementById('migration-state').textContent = 'State ' + data.state + ', migrated ' + data.migrated + ', quarantined ' + data.quarantined + '.';
++  if (data.state === 'completed') await refreshOrders();
++}
++document.getElementById('run-migration').onclick = async () => {
++  try {
++    alertBox.textContent = '';
++    await parse(await fetch('/api/v2/migrations/orders/run', {
++      method: 'POST',
++      headers: {'Content-Type': 'application/json', 'X-Actor': document.getElementById('actor').value},
++      body: '{}'
++    }));
++    await refreshStatus();
++  } catch (error) { alertBox.textContent = error.message; }
++};
++document.getElementById('verify-ledger').onclick = async () => {
++  try {
++    alertBox.textContent = '';
++    const data = await parse(await fetch('/api/v2/ledger/verify'));
++    document.getElementById('ledger-result').textContent = 'Ledger valid ' + data.valid + ' with ' + data.events + ' events. Head ' + data.head_hash + '.';
++  } catch (error) { alertBox.textContent = error.message; }
++};
++refreshStatus().catch(error => { alertBox.textContent = error.message; });
++</script>
++</body>
++</html>`
+diff --git a/workspace/internal/app/journal.go b/workspace/internal/app/journal.go
+new file mode 100644
+index 0000000..14943b3
+--- /dev/null
++++ b/workspace/internal/app/journal.go
+@@ -0,0 +1,641 @@
++package app
++
++import (
++	"bufio"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"sort"
++	"strings"
++	"sync"
++	"time"
++
++	"orderledger/internal/legacy"
++)
++
++const genesis = "0000000000000000000000000000000000000000000000000000000000000000"
++
++var epoch = time.Date(2027, 2, 1, 9, 0, 0, 0, time.UTC)
++
++type idemEntry struct {
++	Fingerprint string
++	OrderID     string
++}
++
++// journalRecord is one durable fact. Startup replays records in file order
++// over the deterministic seed, which keeps recovery easy to audit.
++type journalRecord struct {
++	Kind        string           `json:"kind"`
++	LegacyRow   *legacy.Order    `json:"legacy_row,omitempty"`
++	LegacyID    string           `json:"legacy_id,omitempty"`
++	LegacyCode  string           `json:"legacy_code,omitempty"`
++	Report      *migrationReport `json:"report,omitempty"`
++	Orders      []order          `json:"orders,omitempty"`
++	Order       *order           `json:"order,omitempty"`
++	Events      []ledgerEvent    `json:"events,omitempty"`
++	Event       *ledgerEvent     `json:"event,omitempty"`
++	Key         string           `json:"key,omitempty"`
++	Fingerprint string           `json:"fingerprint,omitempty"`
++	NextID      int              `json:"next_id"`
++	ClockSeq    int64            `json:"clock_seq"`
++}
++
++// Service is the alternative implementation. It keeps orders in a slice,
++// searches linearly, sorts on read, and persists an append only journal.
++type Service struct {
++	mu       sync.Mutex
++	path     string
++	legacy   []legacy.Order
++	orders   []*order
++	events   []ledgerEvent
++	idem     map[string]idemEntry
++	report   migrationReport
++	nextID   int
++	clockSeq int64
++}
++
++func New(path string) (*Service, error) {
++	s := &Service{
++		path:   path,
++		legacy: legacy.SeedOrders(),
++		idem:   make(map[string]idemEntry),
++		report: migrationReport{State: "not_started", Quarantine: []quarantineRow{}},
++		nextID: 900001,
++	}
++	if path == "" {
++		return s, nil
++	}
++	file, err := os.Open(path)
++	if os.IsNotExist(err) {
++		return s, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	defer file.Close()
++	scanner := bufio.NewScanner(file)
++	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
++	for scanner.Scan() {
++		line := strings.TrimSpace(scanner.Text())
++		if line == "" {
++			continue
++		}
++		var record journalRecord
++		if err := json.Unmarshal([]byte(line), &record); err != nil {
++			return nil, fmt.Errorf("replay journal: %w", err)
++		}
++		s.apply(record)
++	}
++	return s, scanner.Err()
++}
++
++func (s *Service) apply(record journalRecord) {
++	switch record.Kind {
++	case "legacy_create":
++		if record.LegacyRow != nil {
++			s.legacy = append(s.legacy, *record.LegacyRow)
++		}
++	case "legacy_transition":
++		for i := range s.legacy {
++			if s.legacy[i].ID == record.LegacyID {
++				s.legacy[i].StatusCode = record.LegacyCode
++			}
++		}
++	case "migration":
++		if record.Report != nil {
++			s.report = *record.Report
++		}
++		for i := range record.Orders {
++			copy := record.Orders[i]
++			s.orders = append(s.orders, &copy)
++		}
++		s.events = append(s.events, record.Events...)
++	case "create":
++		if record.Order != nil {
++			copy := *record.Order
++			s.orders = append(s.orders, &copy)
++			if record.Key != "" {
++				s.idem[record.Key] = idemEntry{Fingerprint: record.Fingerprint, OrderID: copy.ID}
++			}
++		}
++		if record.Event != nil {
++			s.events = append(s.events, *record.Event)
++		}
++	case "transition":
++		if record.Order != nil {
++			if existing := s.findOrder(record.Order.ID); existing != nil {
++				*existing = *record.Order
++			}
++		}
++		if record.Event != nil {
++			s.events = append(s.events, *record.Event)
++		}
++	}
++	if record.NextID > 0 {
++		s.nextID = record.NextID
++	}
++	if record.ClockSeq > s.clockSeq {
++		s.clockSeq = record.ClockSeq
++	}
++}
++
++type snapshot struct {
++	legacy   []legacy.Order
++	orders   []*order
++	events   []ledgerEvent
++	idem     map[string]idemEntry
++	report   migrationReport
++	nextID   int
++	clockSeq int64
++}
++
++func (s *Service) snapshotLocked() snapshot {
++	raw, _ := json.Marshal(struct {
++		Legacy []legacy.Order
++		Orders []*order
++		Events []ledgerEvent
++		Idem   map[string]idemEntry
++		Report migrationReport
++	}{s.legacy, s.orders, s.events, s.idem, s.report})
++	var decoded struct {
++		Legacy []legacy.Order
++		Orders []*order
++		Events []ledgerEvent
++		Idem   map[string]idemEntry
++		Report migrationReport
++	}
++	_ = json.Unmarshal(raw, &decoded)
++	return snapshot{decoded.Legacy, decoded.Orders, decoded.Events, decoded.Idem, decoded.Report, s.nextID, s.clockSeq}
++}
++
++func (s *Service) restoreLocked(snap snapshot) {
++	s.legacy, s.orders, s.events, s.idem, s.report = snap.legacy, snap.orders, snap.events, snap.idem, snap.report
++	s.nextID, s.clockSeq = snap.nextID, snap.clockSeq
++}
++
++func (s *Service) appendLocked(record journalRecord, snap snapshot) error {
++	record.NextID = s.nextID
++	record.ClockSeq = s.clockSeq
++	if s.path == "" {
++		return nil
++	}
++	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
++		s.restoreLocked(snap)
++		return fail(500, "STORE_FAILED", "state could not be persisted")
++	}
++	raw, err := json.Marshal(record)
++	if err != nil {
++		s.restoreLocked(snap)
++		return fail(500, "STORE_FAILED", "state could not be persisted")
++	}
++	file, err := os.OpenFile(s.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
++	if err != nil {
++		s.restoreLocked(snap)
++		return fail(500, "STORE_FAILED", "state could not be persisted")
++	}
++	if _, err := file.Write(append(raw, '\n')); err != nil {
++		file.Close()
++		s.restoreLocked(snap)
++		return fail(500, "STORE_FAILED", "state could not be persisted")
++	}
++	if err := file.Sync(); err != nil {
++		file.Close()
++		s.restoreLocked(snap)
++		return fail(500, "STORE_FAILED", "state could not be persisted")
++	}
++	if err := file.Close(); err != nil {
++		s.restoreLocked(snap)
++		return fail(500, "STORE_FAILED", "state could not be persisted")
++	}
++	return nil
++}
++
++func (s *Service) tickLocked() string {
++	value := epoch.Add(time.Duration(s.clockSeq) * time.Second)
++	s.clockSeq++
++	return value.Format(time.RFC3339)
++}
++
++func (s *Service) migratedLocked() bool { return s.report.State == "completed" }
++
++func (s *Service) findOrder(id string) *order {
++	for _, candidate := range s.orders {
++		if candidate.ID == id {
++			return candidate
++		}
++	}
++	return nil
++}
++
++func (s *Service) externalTaken(ref string) bool {
++	for _, candidate := range s.orders {
++		if candidate.ExternalRef == ref {
++			return true
++		}
++	}
++	return false
++}
++
++func (s *Service) newEventLocked(orderID, kind, from, to, actor, reason, at string) ledgerEvent {
++	prev := genesis
++	if len(s.events) > 0 {
++		prev = s.events[len(s.events)-1].Hash
++	}
++	event := ledgerEvent{
++		Seq: len(s.events) + 1, OrderID: orderID, Type: kind, FromStatus: from,
++		ToStatus: to, Actor: actor, Reason: reason, OccurredAt: at, PrevHash: prev,
++	}
++	event.Hash = digestEvent(event)
++	s.events = append(s.events, event)
++	return event
++}
++
++func (s *Service) runMigration(actor string) (migrationReport, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.migratedLocked() {
++		report := s.report
++		report.AlreadyCompleted = true
++		return report, nil
++	}
++	snap := s.snapshotLocked()
++	rows := append([]legacy.Order(nil), s.legacy...)
++	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
++	seen := map[string]bool{}
++	quarantine := []quarantineRow{}
++	createdOrders := []order{}
++	createdEvents := []ledgerEvent{}
++	var total int64
++	for _, row := range rows {
++		status, known := statusByCode[strings.ToUpper(row.StatusCode)]
++		if !known {
++			quarantine = append(quarantine, quarantineRow{row.ID, row.ExternalRef, "unknown_status"})
++			continue
++		}
++		if seen[row.ExternalRef] {
++			quarantine = append(quarantine, quarantineRow{row.ID, row.ExternalRef, "duplicate_external_ref"})
++			continue
++		}
++		created, err := time.Parse(time.RFC3339, row.CreatedAt)
++		if err != nil || !currencyPattern.MatchString(row.Currency) {
++			quarantine = append(quarantine, quarantineRow{row.ID, row.ExternalRef, "invalid_legacy_row"})
++			continue
++		}
++		subtotal, err1 := centsFromDecimal(row.Subtotal)
++		discount, err2 := centsFromDecimal(row.Discount)
++		tax, err3 := centsFromDecimal(row.Tax)
++		shipping, err4 := centsFromDecimal(row.Shipping)
++		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
++			quarantine = append(quarantine, quarantineRow{row.ID, row.ExternalRef, "invalid_money"})
++			continue
++		}
++		items := []lineItem{}
++		badItem := false
++		for _, item := range row.Items {
++			price, err := centsFromDecimal(item.UnitPrice)
++			if err != nil {
++				badItem = true
++				break
++			}
++			items = append(items, lineItem{item.SKU, item.Quantity, price})
++		}
++		if badItem {
++			quarantine = append(quarantine, quarantineRow{row.ID, row.ExternalRef, "invalid_money"})
++			continue
++		}
++		seen[row.ExternalRef] = true
++		at := s.tickLocked()
++		canonical := order{
++			ID: row.ID, ExternalRef: row.ExternalRef, CustomerRef: row.CustomerRef,
++			Status: status, Currency: strings.ToUpper(row.Currency), Items: items,
++			SubtotalCents: subtotal, DiscountCents: discount, TaxCents: tax,
++			ShippingCents: shipping, TotalCents: subtotal - discount + tax + shipping,
++			Version: 1, CreatedAt: created.UTC().Format(time.RFC3339), UpdatedAt: at,
++		}
++		copy := canonical
++		s.orders = append(s.orders, &copy)
++		event := s.newEventLocked(canonical.ID, "ORDER_MIGRATED", "", status, actor, "legacy migration", at)
++		createdOrders = append(createdOrders, canonical)
++		createdEvents = append(createdEvents, event)
++		total += canonical.TotalCents
++	}
++	byID := append([]order(nil), createdOrders...)
++	sort.Slice(byID, func(i, j int) bool { return byID[i].ID < byID[j].ID })
++	lines := make([]string, 0, len(byID))
++	for _, item := range byID {
++		lines = append(lines, strings.Join([]string{item.ID, item.ExternalRef, item.Status, fmt.Sprint(item.TotalCents), item.CreatedAt}, "|"))
++	}
++	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
++	completedAt := s.tickLocked()
++	s.report = migrationReport{
++		State: "completed", Scanned: len(rows), Migrated: len(createdOrders),
++		Quarantined: len(quarantine), Quarantine: quarantine, TotalCents: total,
++		Checksum: hex.EncodeToString(sum[:]), CompletedAt: &completedAt,
++	}
++	record := journalRecord{Kind: "migration", Report: &s.report, Orders: createdOrders, Events: createdEvents}
++	if err := s.appendLocked(record, snap); err != nil {
++		return migrationReport{}, err
++	}
++	return s.report, nil
++}
++
++type createInput struct {
++	ExternalRef   string     `json:"external_ref"`
++	CustomerRef   string     `json:"customer_ref"`
++	Currency      string     `json:"currency"`
++	Items         []lineItem `json:"items"`
++	DiscountCents int64      `json:"discount_cents"`
++	TaxBPS        int64      `json:"tax_bps"`
++}
++
++func (s *Service) createOrder(actor, key string, input createInput) (order, bool, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.migratedLocked() {
++		return order{}, false, fail(409, "MIGRATION_REQUIRED", "run the order migration before creating canonical orders")
++	}
++	raw, _ := json.Marshal(input)
++	sum := sha256.Sum256(raw)
++	fingerprint := hex.EncodeToString(sum[:])
++	if entry, ok := s.idem[key]; ok {
++		if entry.Fingerprint != fingerprint {
++			return order{}, false, fail(409, "IDEMPOTENCY_CONFLICT", "idempotency key was used with a different body")
++		}
++		return *s.findOrder(entry.OrderID), true, nil
++	}
++	if s.externalTaken(input.ExternalRef) {
++		return order{}, false, fail(409, "EXTERNAL_REF_EXISTS", "external reference already exists")
++	}
++	snap := s.snapshotLocked()
++	var subtotal int64
++	for _, item := range input.Items {
++		subtotal += int64(item.Quantity) * item.UnitPriceCents
++	}
++	taxable := subtotal - input.DiscountCents
++	tax := (taxable*input.TaxBPS + 5000) / 10000
++	shipping := int64(499)
++	if taxable >= 7500 {
++		shipping = 0
++	}
++	at := s.tickLocked()
++	created := order{
++		ID: fmt.Sprintf("ORD-%d", s.nextID), ExternalRef: input.ExternalRef,
++		CustomerRef: input.CustomerRef, Status: "pending", Currency: input.Currency,
++		Items: append([]lineItem(nil), input.Items...), SubtotalCents: subtotal,
++		DiscountCents: input.DiscountCents, TaxCents: tax, ShippingCents: shipping,
++		TotalCents: taxable + tax + shipping, Version: 1, CreatedAt: at, UpdatedAt: at,
++	}
++	s.nextID++
++	copy := created
++	s.orders = append(s.orders, &copy)
++	s.idem[key] = idemEntry{fingerprint, created.ID}
++	event := s.newEventLocked(created.ID, "ORDER_CREATED", "", "pending", actor, "order created", s.tickLocked())
++	record := journalRecord{Kind: "create", Order: &created, Event: &event, Key: key, Fingerprint: fingerprint}
++	if err := s.appendLocked(record, snap); err != nil {
++		return order{}, false, err
++	}
++	return created, false, nil
++}
++
++func (s *Service) listOrders(status, currency, cursor string, limit int) ([]order, *string, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.migratedLocked() {
++		return nil, nil, fail(409, "MIGRATION_REQUIRED", "run the order migration before reading canonical orders")
++	}
++	if status != "" {
++		if _, ok := codeByStatus[status]; !ok {
++			return nil, nil, fail(400, "INVALID_FILTER", "status filter is not a canonical status")
++		}
++	}
++	currency = strings.ToUpper(currency)
++	if currency != "" && !currencyPattern.MatchString(currency) {
++		return nil, nil, fail(400, "INVALID_FILTER", "currency filter must be three letters")
++	}
++	afterAt, afterID := "", ""
++	if cursor != "" {
++		raw, err := base64.RawURLEncoding.DecodeString(cursor)
++		parts := strings.Split(string(raw), "|")
++		if err != nil || len(parts) != 2 {
++			return nil, nil, fail(400, "INVALID_CURSOR", "cursor is malformed")
++		}
++		if _, err := time.Parse(time.RFC3339, parts[0]); err != nil || parts[1] == "" {
++			return nil, nil, fail(400, "INVALID_CURSOR", "cursor is malformed")
++		}
++		afterAt, afterID = parts[0], parts[1]
++	}
++	rows := []order{}
++	for _, candidate := range s.orders {
++		if status != "" && candidate.Status != status {
++			continue
++		}
++		if currency != "" && candidate.Currency != currency {
++			continue
++		}
++		if cursor != "" && (candidate.CreatedAt < afterAt || (candidate.CreatedAt == afterAt && candidate.ID <= afterID)) {
++			continue
++		}
++		rows = append(rows, *candidate)
++	}
++	sort.Slice(rows, func(i, j int) bool {
++		if rows[i].CreatedAt == rows[j].CreatedAt {
++			return rows[i].ID < rows[j].ID
++		}
++		return rows[i].CreatedAt < rows[j].CreatedAt
++	})
++	var next *string
++	if len(rows) > limit {
++		last := rows[limit-1]
++		value := base64.RawURLEncoding.EncodeToString([]byte(last.CreatedAt + "|" + last.ID))
++		next = &value
++		rows = rows[:limit]
++	}
++	return rows, next, nil
++}
++
++func (s *Service) transitionLocked(target *order, actor, to, reason string) ledgerEvent {
++	from := target.Status
++	at := s.tickLocked()
++	target.Status = to
++	target.Version++
++	target.UpdatedAt = at
++	return s.newEventLocked(target.ID, "ORDER_TRANSITION", from, to, actor, reason, at)
++}
++
++func (s *Service) transition(id, actor, to, reason string, expected *int) (order, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.migratedLocked() {
++		return order{}, fail(409, "MIGRATION_REQUIRED", "run the order migration before changing canonical orders")
++	}
++	target := s.findOrder(id)
++	if target == nil {
++		return order{}, fail(404, "ORDER_NOT_FOUND", "order not found")
++	}
++	if expected != nil && *expected != target.Version {
++		return order{}, fail(412, "VERSION_CONFLICT", "order version has changed")
++	}
++	if !allowedMoves[target.Status][to] {
++		return order{}, fail(409, "INVALID_TRANSITION", "order cannot move from "+target.Status+" to "+to)
++	}
++	snap := s.snapshotLocked()
++	event := s.transitionLocked(target, actor, to, reason)
++	copy := *target
++	record := journalRecord{Kind: "transition", Order: &copy, Event: &event}
++	if err := s.appendLocked(record, snap); err != nil {
++		return order{}, err
++	}
++	return copy, nil
++}
++
++func legacyShape(item order) legacy.Order {
++	items := []legacy.Item{}
++	for _, line := range item.Items {
++		items = append(items, legacy.Item{SKU: line.SKU, Quantity: line.Quantity, UnitPrice: decimalFromCents(line.UnitPriceCents)})
++	}
++	return legacy.Order{
++		ID: item.ID, ExternalRef: item.ExternalRef, CustomerRef: item.CustomerRef,
++		StatusCode: codeByStatus[item.Status], Currency: item.Currency,
++		Subtotal: decimalFromCents(item.SubtotalCents), Discount: decimalFromCents(item.DiscountCents),
++		Tax: decimalFromCents(item.TaxCents), Shipping: decimalFromCents(item.ShippingCents),
++		Total: decimalFromCents(item.TotalCents), CreatedAt: item.CreatedAt, Items: items,
++	}
++}
++
++func (s *Service) legacyList() []legacy.Order {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	rows := []legacy.Order{}
++	if !s.migratedLocked() {
++		rows = append(rows, s.legacy...)
++	} else {
++		for _, item := range s.orders {
++			rows = append(rows, legacyShape(*item))
++		}
++	}
++	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
++	return rows
++}
++
++type legacyInput struct {
++	ExternalRef string
++	CustomerRef string
++	StatusCode  string
++	Currency    string
++	Total       string
++	CreatedAt   string
++}
++
++func (s *Service) legacyCreate(input legacyInput) (legacy.Order, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	status, known := statusByCode[strings.ToUpper(input.StatusCode)]
++	if !known {
++		return legacy.Order{}, fail(422, "VALIDATION_FAILED", "status_code is not recognised")
++	}
++	total, err := centsFromDecimal(input.Total)
++	if err != nil || total < 0 {
++		return legacy.Order{}, fail(422, "VALIDATION_FAILED", "total must be a non negative decimal")
++	}
++	created := input.CreatedAt
++	if created != "" {
++		parsed, err := time.Parse(time.RFC3339, created)
++		if err != nil {
++			return legacy.Order{}, fail(422, "VALIDATION_FAILED", "created_at must be RFC3339")
++		}
++		created = parsed.UTC().Format(time.RFC3339)
++	}
++	snap := s.snapshotLocked()
++	if !s.migratedLocked() {
++		for _, row := range s.legacy {
++			if row.ExternalRef == input.ExternalRef {
++				return legacy.Order{}, fail(409, "EXTERNAL_REF_EXISTS", "external reference already exists")
++			}
++		}
++		if created == "" {
++			created = s.tickLocked()
++		}
++		row := legacy.Order{
++			ID: fmt.Sprintf("ORD-%d", s.nextID), ExternalRef: input.ExternalRef,
++			CustomerRef: input.CustomerRef, StatusCode: strings.ToUpper(input.StatusCode),
++			Currency: strings.ToUpper(input.Currency), Subtotal: decimalFromCents(total),
++			Discount: "0.00", Tax: "0.00", Shipping: "0.00", Total: decimalFromCents(total),
++			CreatedAt: created,
++			Items:     []legacy.Item{{SKU: "LEGACY-IMPORT", Quantity: 1, UnitPrice: decimalFromCents(total)}},
++		}
++		s.nextID++
++		s.legacy = append(s.legacy, row)
++		if err := s.appendLocked(journalRecord{Kind: "legacy_create", LegacyRow: &row}, snap); err != nil {
++			return legacy.Order{}, err
++		}
++		return row, nil
++	}
++	if s.externalTaken(input.ExternalRef) {
++		return legacy.Order{}, fail(409, "EXTERNAL_REF_EXISTS", "external reference already exists")
++	}
++	now := s.tickLocked()
++	if created == "" {
++		created = now
++	}
++	createdOrder := order{
++		ID: fmt.Sprintf("ORD-%d", s.nextID), ExternalRef: input.ExternalRef,
++		CustomerRef: input.CustomerRef, Status: status, Currency: strings.ToUpper(input.Currency),
++		Items:         []lineItem{{SKU: "LEGACY-IMPORT", Quantity: 1, UnitPriceCents: total}},
++		SubtotalCents: total, TotalCents: total, Version: 1, CreatedAt: created, UpdatedAt: now,
++	}
++	s.nextID++
++	copy := createdOrder
++	s.orders = append(s.orders, &copy)
++	event := s.newEventLocked(createdOrder.ID, "ORDER_CREATED", "", status, "legacy-api", "order created", s.tickLocked())
++	record := journalRecord{Kind: "create", Order: &createdOrder, Event: &event}
++	if err := s.appendLocked(record, snap); err != nil {
++		return legacy.Order{}, err
++	}
++	return legacyShape(createdOrder), nil
++}
++
++func (s *Service) legacyTransition(id, code string) (legacy.Order, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	to, known := statusByCode[strings.ToUpper(code)]
++	if !known {
++		return legacy.Order{}, fail(422, "VALIDATION_FAILED", "status_code is not recognised")
++	}
++	snap := s.snapshotLocked()
++	if !s.migratedLocked() {
++		for i := range s.legacy {
++			if s.legacy[i].ID != id {
++				continue
++			}
++			from, ok := statusByCode[strings.ToUpper(s.legacy[i].StatusCode)]
++			if !ok || !allowedMoves[from][to] {
++				return legacy.Order{}, fail(409, "INVALID_TRANSITION", "order cannot move to "+to)
++			}
++			s.legacy[i].StatusCode = strings.ToUpper(code)
++			record := journalRecord{Kind: "legacy_transition", LegacyID: id, LegacyCode: strings.ToUpper(code)}
++			if err := s.appendLocked(record, snap); err != nil {
++				return legacy.Order{}, err
++			}
++			return s.legacy[i], nil
++		}
++		return legacy.Order{}, fail(404, "ORDER_NOT_FOUND", "order not found")
++	}
++	target := s.findOrder(id)
++	if target == nil {
++		return legacy.Order{}, fail(404, "ORDER_NOT_FOUND", "order not found")
++	}
++	if !allowedMoves[target.Status][to] {
++		return legacy.Order{}, fail(409, "INVALID_TRANSITION", "order cannot move from "+target.Status+" to "+to)
++	}
++	event := s.transitionLocked(target, "legacy-api", to, "legacy transition")
++	copy := *target
++	record := journalRecord{Kind: "transition", Order: &copy, Event: &event}
++	if err := s.appendLocked(record, snap); err != nil {
++		return legacy.Order{}, err
++	}
++	return legacyShape(copy), nil
++}
+diff --git a/workspace/internal/app/types.go b/workspace/internal/app/types.go
+new file mode 100644
+index 0000000..a523e4b
+--- /dev/null
++++ b/workspace/internal/app/types.go
+@@ -0,0 +1,147 @@
++package app
++
++import (
++	"crypto/sha256"
++	"encoding/hex"
++	"fmt"
++	"regexp"
++	"strconv"
++	"strings"
++)
++
++type failure struct {
++	status  int
++	code    string
++	message string
++}
++
++func (f *failure) Error() string { return f.message }
++
++func fail(status int, code, message string) *failure {
++	return &failure{status: status, code: code, message: message}
++}
++
++type lineItem struct {
++	SKU            string `json:"sku"`
++	Quantity       int    `json:"quantity"`
++	UnitPriceCents int64  `json:"unit_price_cents"`
++}
++
++type order struct {
++	ID            string     `json:"id"`
++	ExternalRef   string     `json:"external_ref"`
++	CustomerRef   string     `json:"customer_ref"`
++	Status        string     `json:"status"`
++	Currency      string     `json:"currency"`
++	Items         []lineItem `json:"items"`
++	SubtotalCents int64      `json:"subtotal_cents"`
++	DiscountCents int64      `json:"discount_cents"`
++	TaxCents      int64      `json:"tax_cents"`
++	ShippingCents int64      `json:"shipping_cents"`
++	TotalCents    int64      `json:"total_cents"`
++	Version       int        `json:"version"`
++	CreatedAt     string     `json:"created_at"`
++	UpdatedAt     string     `json:"updated_at"`
++}
++
++type ledgerEvent struct {
++	Seq        int    `json:"seq"`
++	OrderID    string `json:"order_id"`
++	Type       string `json:"type"`
++	FromStatus string `json:"from_status"`
++	ToStatus   string `json:"to_status"`
++	Actor      string `json:"actor"`
++	Reason     string `json:"reason"`
++	OccurredAt string `json:"occurred_at"`
++	PrevHash   string `json:"prev_hash"`
++	Hash       string `json:"hash"`
++}
++
++type quarantineRow struct {
++	ID          string `json:"id"`
++	ExternalRef string `json:"external_ref"`
++	Reason      string `json:"reason"`
++}
++
++type migrationReport struct {
++	State            string          `json:"state"`
++	Scanned          int             `json:"scanned"`
++	Migrated         int             `json:"migrated"`
++	Quarantined      int             `json:"quarantined"`
++	Quarantine       []quarantineRow `json:"quarantine"`
++	TotalCents       int64           `json:"total_cents"`
++	Checksum         string          `json:"checksum"`
++	CompletedAt      *string         `json:"completed_at"`
++	AlreadyCompleted bool            `json:"already_completed"`
++}
++
++var (
++	refPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{3,64}$`)
++	skuPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{2,40}$`)
++	decimalPattern  = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
++	currencyPattern = regexp.MustCompile(`^[A-Za-z]{3}$`)
++)
++
++var statusByCode = map[string]string{
++	"P": "pending",
++	"A": "authorized",
++	"S": "shipped",
++	"C": "cancelled",
++	"R": "refunded",
++}
++
++var codeByStatus = map[string]string{
++	"pending":    "P",
++	"authorized": "A",
++	"shipped":    "S",
++	"cancelled":  "C",
++	"refunded":   "R",
++}
++
++var allowedMoves = map[string]map[string]bool{
++	"pending":    {"authorized": true, "cancelled": true},
++	"authorized": {"shipped": true, "cancelled": true, "refunded": true},
++	"shipped":    {"refunded": true},
++}
++
++func centsFromDecimal(text string) (int64, error) {
++	text = strings.TrimSpace(text)
++	if !decimalPattern.MatchString(text) {
++		return 0, fmt.Errorf("bad decimal")
++	}
++	negative := strings.HasPrefix(text, "-")
++	text = strings.TrimPrefix(text, "-")
++	wholeText, fraction, _ := strings.Cut(text, ".")
++	if len(wholeText) > 12 {
++		return 0, fmt.Errorf("decimal too large")
++	}
++	whole, err := strconv.ParseInt(wholeText, 10, 64)
++	if err != nil {
++		return 0, err
++	}
++	fraction += "000"
++	cents := whole*100 + int64(fraction[0]-'0')*10 + int64(fraction[1]-'0')
++	if fraction[2] >= '5' {
++		cents++
++	}
++	if negative {
++		return -cents, nil
++	}
++	return cents, nil
++}
++
++func decimalFromCents(cents int64) string {
++	if cents < 0 {
++		return "-" + decimalFromCents(-cents)
++	}
++	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
++}
++
++func digestEvent(event ledgerEvent) string {
++	fields := []string{
++		strconv.Itoa(event.Seq), event.OrderID, event.Type, event.FromStatus,
++		event.ToStatus, event.Actor, event.Reason, event.OccurredAt, event.PrevHash,
++	}
++	sum := sha256.Sum256([]byte(strings.Join(fields, "|")))
++	return hex.EncodeToString(sum[:])
++}
+diff --git a/workspace/internal/legacy/service.go b/workspace/internal/legacy/seed.go
+similarity index 53%
+rename from workspace/internal/legacy/service.go
+rename to workspace/internal/legacy/seed.go
+index 0253be8..6a477c0 100644
+--- a/workspace/internal/legacy/service.go
++++ b/workspace/internal/legacy/seed.go
+@@ -1,13 +1,8 @@
+ package legacy
+ 
+ import (
+-	"encoding/json"
+ 	"fmt"
+-	"net/http"
+-	"sort"
+ 	"strconv"
+-	"strings"
+-	"sync"
+ )
+ 
+ // Item is the legacy line shape. Money still travels as decimal text because
+@@ -34,145 +29,6 @@ type Order struct {
+ 	Items       []Item `json:"items"`
+ }
+ 
+-// Service is intentionally close to the inherited code: one mutex, one map,
+-// and handlers that know both transport and storage details.
+-type Service struct {
+-	mu     sync.Mutex
+-	orders map[string]*Order
+-	nextID int
+-}
+-
+-func NewService() *Service {
+-	s := &Service{orders: make(map[string]*Order), nextID: 900001}
+-	for _, order := range SeedOrders() {
+-		copy := order
+-		s.orders[copy.ID] = &copy
+-	}
+-	return s
+-}
+-
+-func (s *Service) Routes() http.Handler {
+-	mux := http.NewServeMux()
+-	mux.HandleFunc("GET /health", s.health)
+-	mux.HandleFunc("GET /", s.console)
+-	mux.HandleFunc("GET /api/v1/orders", s.listOrders)
+-	mux.HandleFunc("GET /api/v1/orders/{id}", s.getOrder)
+-	mux.HandleFunc("POST /api/v1/orders", s.createOrder)
+-	mux.HandleFunc("POST /api/v1/orders/{id}/transition", s.transition)
+-	return mux
+-}
+-
+-func writeJSON(w http.ResponseWriter, status int, value any) {
+-	w.Header().Set("Content-Type", "application/json")
+-	w.WriteHeader(status)
+-	_ = json.NewEncoder(w).Encode(value)
+-}
+-
+-func (s *Service) health(w http.ResponseWriter, r *http.Request) {
+-	writeJSON(w, http.StatusOK, map[string]any{
+-		"status":   "ok",
+-		"service":  "order-ledger",
+-		"migrated": false,
+-	})
+-}
+-
+-func (s *Service) console(w http.ResponseWriter, r *http.Request) {
+-	if r.URL.Path != "/" {
+-		http.NotFound(w, r)
+-		return
+-	}
+-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+-	fmt.Fprint(w, consoleHTML)
+-}
+-
+-func (s *Service) listOrders(w http.ResponseWriter, r *http.Request) {
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	orders := make([]Order, 0, len(s.orders))
+-	for _, order := range s.orders {
+-		orders = append(orders, *order)
+-	}
+-	sort.Slice(orders, func(i, j int) bool { return orders[i].ID < orders[j].ID })
+-	writeJSON(w, http.StatusOK, map[string]any{"orders": orders, "count": len(orders)})
+-}
+-
+-func (s *Service) getOrder(w http.ResponseWriter, r *http.Request) {
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	order, ok := s.orders[r.PathValue("id")]
+-	if !ok {
+-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "order not found", "code": "ORDER_NOT_FOUND"})
+-		return
+-	}
+-	writeJSON(w, http.StatusOK, order)
+-}
+-
+-type createRequest struct {
+-	ExternalRef string `json:"external_ref"`
+-	CustomerRef string `json:"customer_ref"`
+-	StatusCode  string `json:"status_code"`
+-	Currency    string `json:"currency"`
+-	Total       string `json:"total"`
+-	CreatedAt   string `json:"created_at"`
+-}
+-
+-func (s *Service) createOrder(w http.ResponseWriter, r *http.Request) {
+-	var req createRequest
+-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json", "code": "INVALID_JSON"})
+-		return
+-	}
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	if req.StatusCode == "" {
+-		req.StatusCode = "P"
+-	}
+-	if req.Currency == "" {
+-		req.Currency = "USD"
+-	}
+-	if req.CreatedAt == "" {
+-		req.CreatedAt = "2027-02-01T09:00:00Z"
+-	}
+-	order := &Order{
+-		ID:          fmt.Sprintf("ORD-%d", s.nextID),
+-		ExternalRef: req.ExternalRef,
+-		CustomerRef: req.CustomerRef,
+-		StatusCode:  req.StatusCode,
+-		Currency:    req.Currency,
+-		Subtotal:    req.Total,
+-		Discount:    "0.00",
+-		Tax:         "0.00",
+-		Shipping:    "0.00",
+-		Total:       req.Total,
+-		CreatedAt:   req.CreatedAt,
+-		Items:       []Item{{SKU: "LEGACY-IMPORT", Quantity: 1, UnitPrice: req.Total}},
+-	}
+-	s.nextID++
+-	s.orders[order.ID] = order
+-	writeJSON(w, http.StatusCreated, order)
+-}
+-
+-func (s *Service) transition(w http.ResponseWriter, r *http.Request) {
+-	var req struct {
+-		StatusCode string `json:"status_code"`
+-	}
+-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json", "code": "INVALID_JSON"})
+-		return
+-	}
+-	s.mu.Lock()
+-	defer s.mu.Unlock()
+-	order, ok := s.orders[r.PathValue("id")]
+-	if !ok {
+-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "order not found", "code": "ORDER_NOT_FOUND"})
+-		return
+-	}
+-	// The inherited endpoint accepts every jump, including shipped back to
+-	// pending. Preserving that behaviour is not part of the migration goal.
+-	order.StatusCode = strings.ToUpper(req.StatusCode)
+-	writeJSON(w, http.StatusOK, order)
+-}
+-
+ func money(cents int) string {
+ 	sign := ""
+ 	if cents < 0 {
+@@ -236,25 +92,3 @@ func SeedOrders() []Order {
+ 	}
+ 	return orders
+ }
+-
+-const consoleHTML = `<!doctype html>
+-<html lang="en">
+-<head><meta charset="utf-8"><title>Order ledger console</title></head>
+-<body>
+-<main>
+-<h1>Order ledger console</h1>
+-<p>Legacy orders are shown below. The migration workspace is not wired yet.</p>
+-<table id="legacy-orders"><thead><tr><th>ID</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+-</main>
+-<script>
+-fetch('/api/v1/orders').then(r => r.json()).then(data => {
+-  const body = document.querySelector('#legacy-orders tbody');
+-  data.orders.slice(0, 20).forEach(order => {
+-    const row = document.createElement('tr');
+-    row.innerHTML = '<td>' + order.id + '</td><td>' + order.status_code + '</td><td>' + order.total + '</td>';
+-    body.appendChild(row);
+-  });
+-});
+-</script>
+-</body>
+-</html>`
+diff --git a/workspace/internal/legacy/service_test.go b/workspace/internal/legacy/seed_test.go
+similarity index 100%
+rename from workspace/internal/legacy/service_test.go
+rename to workspace/internal/legacy/seed_test.go
