@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Regenerate executed evidence logs for nop, reference, alt, and controls."""
+"""Regenerate executed evidence logs for the clean-checkout gate, nop,
+reference, alternative, clean apply, and negative controls."""
 
 import os
 import shutil
@@ -22,6 +23,7 @@ LOG_NAMES = {
     "clean_environment.txt",
     "clean_apply.txt",
     "api_smoke.txt",
+    "alpine_verify.txt",
 }
 
 
@@ -63,7 +65,7 @@ def write_log(name, sections):
         if output and not output.endswith("\n"):
             text += "\n"
         text += f"exit_code={code}\n\n"
-    (LOG_DIR / name).write_text(text, encoding="utf-8")
+    (LOG_DIR / name).write_text(text.rstrip() + "\n", encoding="utf-8")
 
 
 def verifier_sections(repo, env, include_go_tests=False):
@@ -73,8 +75,15 @@ def verifier_sections(repo, env, include_go_tests=False):
         sections.append(("go tests", "cd workspace && go test ./...", code, output))
         if code != 0:
             return sections, code
-    code, output = run(["bash", "eval_logs/run_verify.sh"], repo, env)
-    sections.append(("behavior verifier", "bash eval_logs/run_verify.sh", code, output))
+    code, output = run(["sh", "eval_logs/run_verify.sh", "--workspace-only"], repo, env)
+    sections.append(
+        (
+            "behavior verifier",
+            "sh eval_logs/run_verify.sh --workspace-only",
+            code,
+            output,
+        )
+    )
     return sections, code
 
 
@@ -98,6 +107,7 @@ def clean_apply_sections(base, env):
     restricted_bin.mkdir()
     tools = {
         "bash": shutil.which("bash", path=env["PATH"]),
+        "sh": shutil.which("sh", path=env["PATH"]),
         "python3": sys.executable,
         "dirname": shutil.which("dirname", path=env["PATH"]),
         "go": shutil.which("go", path=env["PATH"]) or "/usr/local/go/bin/go",
@@ -164,6 +174,78 @@ def clean_apply_sections(base, env):
         if code != 0:
             return sections, code
     return sections, 0
+
+
+def alpine_verify_sections(base, env):
+    """Run the default clean-checkout gate with only sh, dirname, and go."""
+    restricted_bin = base / "alpine-restricted-bin"
+    restricted_bin.mkdir()
+    tools = {
+        "sh": shutil.which("sh", path=env["PATH"]),
+        "dirname": shutil.which("dirname", path=env["PATH"]),
+        "go": shutil.which("go", path=env["PATH"]) or "/usr/local/go/bin/go",
+    }
+    for name, target in tools.items():
+        if not target or not Path(target).exists():
+            raise RuntimeError(f"required Alpine verify tool is unavailable: {name}")
+        (restricted_bin / name).symlink_to(target)
+
+    restricted_env = {
+        "PATH": str(restricted_bin),
+        "HOME": str(base / "alpine-home"),
+        "GOCACHE": str(base / "alpine-go-cache"),
+        "GOPATH": str(base / "alpine-go-path"),
+        "TMPDIR": str(base / "alpine-tmp"),
+    }
+    for key in ("HOME", "GOCACHE", "GOPATH", "TMPDIR"):
+        Path(restricted_env[key]).mkdir(parents=True, exist_ok=True)
+
+    repo = base / "alpine-clean-checkout"
+    copy_repo(repo)
+    probe = (
+        "command -v python3 || echo python3=absent; "
+        "command -v bash || echo bash=absent; "
+        "command -v patch || echo patch=absent; "
+        "command -v git || echo git=absent; "
+        "command -v sh; command -v dirname; command -v go; go version"
+    )
+    sections = []
+    code, output = run(["sh", "-c", probe], repo, restricted_env)
+    output = output.replace(str(restricted_bin), "<restricted-bin>")
+    sections.append(
+        (
+            "restricted PATH probe",
+            "PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; "
+            "command -v bash || echo bash=absent; "
+            "command -v patch || echo patch=absent; "
+            "command -v git || echo git=absent; "
+            "command -v sh; command -v dirname; command -v go; go version'",
+            code,
+            output,
+        )
+    )
+    if code != 0 or any(
+        marker not in output
+        for marker in (
+            "python3=absent",
+            "bash=absent",
+            "patch=absent",
+            "git=absent",
+        )
+    ):
+        return sections, 1
+
+    code, output = run(["sh", "eval_logs/run_verify.sh"], repo, restricted_env)
+    output = output.replace(str(restricted_bin), "<restricted-bin>")
+    sections.append(
+        (
+            "clean checkout end-to-end gate",
+            "PATH=<restricted-bin> sh eval_logs/run_verify.sh",
+            code,
+            output,
+        )
+    )
+    return sections, code
 
 
 def container_mirror(repo, env):
@@ -288,6 +370,12 @@ def main():
         if clean_code != 0:
             failures.append("clean apply failed")
 
+        sections, alpine_code = alpine_verify_sections(base, env)
+        write_log("alpine_verify.txt", sections)
+        print(f"alpine clean checkout exit_code={alpine_code}")
+        if alpine_code != 0:
+            failures.append("alpine clean checkout gate failed")
+
         controls = [
             (
                 "idempotency conflict skipped",
@@ -324,8 +412,17 @@ def main():
                 failures.append(f"negative control {index} setup failed")
                 continue
             mutate(repo, relative, old, new)
-            code, output = run(["bash", "eval_logs/run_verify.sh"], repo, env)
-            negative_sections.append((name, f"control {index}: {name} then bash eval_logs/run_verify.sh", code, output))
+            code, output = run(
+                ["sh", "eval_logs/run_verify.sh", "--workspace-only"], repo, env
+            )
+            negative_sections.append(
+                (
+                    name,
+                    f"control {index}: {name} then sh eval_logs/run_verify.sh --workspace-only",
+                    code,
+                    output,
+                )
+            )
             print(f"negative {index} exit_code={code}")
             if code == 0:
                 failures.append(f"negative control {index} unexpectedly passed")
@@ -340,7 +437,11 @@ def main():
     if failures:
         print("matrix failures: " + ", ".join(failures))
         return 1
-    print("matrix result: nop failed, reference passed, alternative passed, clean apply passed, 4 negative controls failed, license scan passed")
+    print(
+        "matrix result: clean checkout gate passed, nop workspace-only failed, "
+        "reference passed, alternative passed, clean apply passed, "
+        "4 negative controls failed, license scan passed"
+    )
     return 0
 
 

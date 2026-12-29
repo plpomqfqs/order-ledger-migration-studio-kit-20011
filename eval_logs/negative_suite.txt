@@ -1,4 +1,4 @@
-$ control 1: idempotency conflict skipped then bash eval_logs/run_verify.sh
+$ control 1: idempotency conflict skipped then sh eval_logs/run_verify.sh --workspace-only
 PASS health and supplied request id
 PASS generated request id
 PASS operations console contract
@@ -69,7 +69,7 @@ PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0006 detail_25_seconds=0.0072
+timing list_100_seconds=0.0003 detail_25_seconds=0.0035
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -110,9 +110,10 @@ PASS transition matrix refunded to cancelled
 PASS transition matrix refunded to refunded
 behavior checks: 107 passed, 1 failed
 failed checks: idempotency conflict rejected
+exit status 1
 exit_code=1
 
-$ control 2: shipped order can reopen then bash eval_logs/run_verify.sh
+$ control 2: shipped order can reopen then sh eval_logs/run_verify.sh --workspace-only
 PASS health and supplied request id
 PASS generated request id
 PASS operations console contract
@@ -183,12 +184,12 @@ PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 FAIL legacy invalid transition rejected
-timing list_100_seconds=0.0008 detail_25_seconds=0.0066
+timing list_100_seconds=0.0003 detail_25_seconds=0.0039
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
 PASS restart keeps idempotency record
-FAIL restart keeps ledger :: {'events': 246, 'head_hash': '19596a9f865bbdfdc850a50a75a85991748c9333cd80e2e0b62a9d8e828f31e8', 'valid': True}
+FAIL restart keeps ledger :: map[events:246 head_hash:19596a9f865bbdfdc850a50a75a85991748c9333cd80e2e0b62a9d8e828f31e8 valid:true]
 PASS legacy duplicate rejected before migration
 PASS legacy create before migration
 PASS legacy transition before migration
@@ -207,7 +208,7 @@ PASS transition matrix authorized to authorized
 PASS transition matrix authorized to shipped
 PASS transition matrix authorized to cancelled
 PASS transition matrix authorized to refunded
-FAIL transition matrix shipped to pending :: {'id': 'ORD-900012', 'external_ref': 'EXT-MATRIX-S-P', 'customer_ref': 'CUST-MATRIX', 'status': 'pending', 'currency': 'USD', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price_cents': 1000}], 'subtotal_cents': 1000, 'discount_cents': 0, 'tax_cents': 0, 'shipping_cents': 0, 'total_cents': 1000, 'version': 2, 'created_at': '2027-02-01T09:04:25Z', 'updated_at': '2027-02-01T09:04:27Z'}
+FAIL transition matrix shipped to pending :: map[created_at:2027-02-01T09:04:25Z currency:USD customer_ref:CUST-MATRIX discount_cents:0 external_ref:EXT-MATRIX-S-P id:ORD-900012 items:[map[quantity:1 sku:LEGACY-IMPORT unit_price_cents:1000]] shipping_cents:0 status:pending subtotal_cents:1000 tax_cents:0 total_cents:1000 updated_at:2027-02-01T09:04:27Z version:2]
 PASS transition matrix shipped to authorized
 PASS transition matrix shipped to shipped
 PASS transition matrix shipped to cancelled
@@ -224,9 +225,10 @@ PASS transition matrix refunded to cancelled
 PASS transition matrix refunded to refunded
 behavior checks: 105 passed, 3 failed
 failed checks: legacy invalid transition rejected, restart keeps ledger, transition matrix shipped to pending
+exit status 1
 exit_code=1
 
-$ control 3: migration rerun appends events then bash eval_logs/run_verify.sh
+$ control 3: migration rerun appends events then sh eval_logs/run_verify.sh --workspace-only
 PASS health and supplied request id
 PASS generated request id
 PASS operations console contract
@@ -250,7 +252,7 @@ PASS migration preview matches actual run
 PASS health reports migrated
 FAIL migration rerun is idempotent
 PASS migration preview after completion
-FAIL migration ledger event count :: {'events': 476, 'head_hash': 'd278fee32a274fbe737b504011faec02f6954d2006094472b828d611683d1e55', 'valid': True}
+FAIL migration ledger event count :: map[events:476 head_hash:d278fee32a274fbe737b504011faec02f6954d2006094472b828d611683d1e55 valid:true]
 PASS migration checksum recomputes
 PASS migration total recomputes
 PASS canonical summary recomputes
@@ -289,7 +291,7 @@ PASS pending cannot skip authorization
 PASS canonical transition chain
 PASS terminal refund cannot reopen
 PASS order ledger hash chain
-FAIL global ledger after canonical writes :: {'events': 481, 'head_hash': 'da446c12344ccb7633a06e3ac7128e63a80c0b496ce9034c4ae3838f98f4e1b0', 'valid': True}
+FAIL global ledger after canonical writes :: map[events:481 head_hash:da446c12344ccb7633a06e3ac7128e63a80c0b496ce9034c4ae3838f98f4e1b0 valid:true]
 PASS global ledger filters
 PASS legacy create after migration
 PASS legacy create visible in v2
@@ -297,12 +299,12 @@ PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0005 detail_25_seconds=0.0051
+timing list_100_seconds=0.0009 detail_25_seconds=0.0040
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
 PASS restart keeps idempotency record
-FAIL restart keeps ledger :: {'events': 483, 'head_hash': '818fde4566e992ceca50c01aa5f4fc3e425332c9cdbfaee063b489b9246cbada', 'valid': True}
+FAIL restart keeps ledger :: map[events:483 head_hash:818fde4566e992ceca50c01aa5f4fc3e425332c9cdbfaee063b489b9246cbada valid:true]
 PASS legacy duplicate rejected before migration
 PASS legacy create before migration
 PASS legacy transition before migration
@@ -338,9 +340,10 @@ PASS transition matrix refunded to cancelled
 PASS transition matrix refunded to refunded
 behavior checks: 104 passed, 4 failed
 failed checks: migration rerun is idempotent, migration ledger event count, global ledger after canonical writes, restart keeps ledger
+exit status 1
 exit_code=1
 
-$ control 4: half cent rounding truncated then bash eval_logs/run_verify.sh
+$ control 4: half cent rounding truncated then sh eval_logs/run_verify.sh --workspace-only
 PASS health and supplied request id
 PASS generated request id
 PASS operations console contract
@@ -369,7 +372,7 @@ PASS migration checksum recomputes
 PASS migration total recomputes
 PASS canonical summary recomputes
 PASS global ledger paging
-FAIL half cent migration rounding :: {'id': 'ORD-1004', 'external_ref': 'EXT-9004', 'customer_ref': 'CUST-004', 'status': 'authorized', 'currency': 'EUR', 'items': [{'sku': 'CERAMIC-MUG', 'quantity': 1, 'unit_price_cents': 1999}], 'subtotal_cents': 1999, 'discount_cents': 0, 'tax_cents': 165, 'shipping_cents': 499, 'total_cents': 2663, 'version': 1, 'created_at': '2026-01-05T09:15:00Z', 'updated_at': '2027-02-01T09:00:01Z'}
+FAIL half cent migration rounding :: map[created_at:2026-01-05T09:15:00Z currency:EUR customer_ref:CUST-004 discount_cents:0 external_ref:EXT-9004 id:ORD-1004 items:[map[quantity:1 sku:CERAMIC-MUG unit_price_cents:1999]] shipping_cents:499 status:authorized subtotal_cents:1999 tax_cents:165 total_cents:2663 updated_at:2027-02-01T09:00:01Z version:1]
 PASS timestamp normalized to UTC
 PASS currency normalized
 PASS quarantined ORD-1002 absent from v2
@@ -411,14 +414,14 @@ PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0014 detail_25_seconds=0.0113
+timing list_100_seconds=0.0003 detail_25_seconds=0.0033
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
 PASS restart keeps idempotency record
 PASS restart keeps ledger
 PASS legacy duplicate rejected before migration
-FAIL legacy create before migration :: {'id': 'ORD-900001', 'external_ref': 'EXT-LEGACY-PRE', 'customer_ref': 'CUST-PRE', 'status_code': 'P', 'currency': 'EUR', 'subtotal': '12.34', 'discount': '0.00', 'tax': '0.00', 'shipping': '0.00', 'total': '12.34', 'created_at': '2026-02-01T10:00:00Z', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price': '12.34'}]}
+FAIL legacy create before migration :: map[created_at:2026-02-01T10:00:00Z currency:EUR customer_ref:CUST-PRE discount:0.00 external_ref:EXT-LEGACY-PRE id:ORD-900001 items:[map[quantity:1 sku:LEGACY-IMPORT unit_price:12.34]] shipping:0.00 status_code:P subtotal:12.34 tax:0.00 total:12.34]
 PASS legacy transition before migration
 PASS seed legacy transition before migration
 PASS seed legacy invalid transition before migration
@@ -452,5 +455,5 @@ PASS transition matrix refunded to cancelled
 PASS transition matrix refunded to refunded
 behavior checks: 104 passed, 4 failed
 failed checks: half cent migration rounding, legacy list after migration, legacy create before migration, pre migration legacy order canonicalized
+exit status 1
 exit_code=1
-

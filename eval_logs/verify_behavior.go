@@ -1,13 +1,22 @@
 // Behavior verifier for the order ledger migration task.
 //
-// The suite builds the workspace service, drives HTTP routes, checks the
+// Default mode is a clean-checkout end-to-end self-check. It copies the
+// workspace into temporary directories and verifies three stages without
+// modifying the checkout: the unmodified baseline fails as expected, the
+// reference patch passes, and the alternative patch passes. Both patches are
+// parsed and applied by this program with only the Go standard library.
+//
+// The suite builds each workspace service, drives HTTP routes, checks the
 // console contract, restarts the process against a temporary data file, and
 // recomputes migration and ledger hashes from public responses.
 //
-// It uses only the Go standard library so it runs in a clean Go Alpine
-// container with no Python, patch, or git available:
+// It runs in a clean Go Alpine container with no Python, patch, or git
+// available:
 //
 //	go run eval_logs/verify_behavior.go
+//
+// Use --workspace-only to grade only the current workspace copy instead of
+// running the three-stage clean-checkout gate.
 package main
 
 import (
@@ -17,6 +26,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +34,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -37,25 +48,31 @@ type obj = map[string]any
 const genesis = "0000000000000000000000000000000000000000000000000000000000000000"
 
 var (
-	passed   int
-	failed   int
-	failures []string
-	root     string
+	passed              int
+	failed              int
+	failures            []string
+	root                string
+	verboseChecks       bool
+	reportCheckFailures bool
 )
 
 func check(name string, condition bool, detail ...string) {
 	if condition {
 		passed++
-		fmt.Printf("PASS %s\n", name)
+		if verboseChecks {
+			fmt.Printf("PASS %s\n", name)
+		}
 		return
 	}
 	failed++
 	failures = append(failures, name)
-	suffix := ""
-	if len(detail) > 0 && detail[0] != "" {
-		suffix = " :: " + detail[0]
+	if verboseChecks || reportCheckFailures {
+		suffix := ""
+		if len(detail) > 0 && detail[0] != "" {
+			suffix = " :: " + detail[0]
+		}
+		fmt.Printf("FAIL %s%s\n", name, suffix)
 	}
-	fmt.Printf("FAIL %s%s\n", name, suffix)
 }
 
 func str(o obj, key string) string {
@@ -183,18 +200,395 @@ func findRoot() (string, error) {
 	return "", fmt.Errorf("repository root not found from working directory")
 }
 
-func buildBinary(tempDir string) (string, error) {
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		goBin = "/usr/local/go/bin/go"
+func goBinary() string {
+	if path, err := exec.LookPath("go"); err == nil {
+		return path
 	}
-	binary := filepath.Join(tempDir, "order-ledger")
-	cmd := exec.Command(goBin, "build", "-o", binary, "./cmd/server")
-	cmd.Dir = filepath.Join(root, "workspace")
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	return "/usr/local/go/bin/go"
+}
+
+func goEnv() []string {
+	env := []string{}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GOPROXY=") || strings.HasPrefix(kv, "GOSUMDB=") || strings.HasPrefix(kv, "CGO_ENABLED=") || strings.HasPrefix(kv, "GOFLAGS=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0", "GOFLAGS=-mod=mod")
+}
+
+func runGoCommand(dir string, args ...string) (string, error) {
+	cmd := exec.Command(goBinary(), args...)
+	cmd.Dir = dir
+	cmd.Env = goEnv()
 	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("unsupported symlink in workspace: %s", path)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+}
+
+func snapshotTree(treeRoot string) (map[string]string, error) {
+	snapshot := map[string]string{}
+	err := filepath.WalkDir(treeRoot, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(treeRoot, path)
+		if err != nil {
+			return err
+		}
+		if rel == ".git" && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			snapshot[rel] = "symlink:" + target
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		snapshot[rel] = hex.EncodeToString(sum[:])
+		return nil
+	})
+	return snapshot, err
+}
+
+func snapshotChanged(before, after map[string]string) []string {
+	keys := map[string]bool{}
+	for key := range before {
+		keys[key] = true
+	}
+	for key := range after {
+		keys[key] = true
+	}
+	changed := []string{}
+	for key := range keys {
+		if before[key] != after[key] {
+			changed = append(changed, key)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+var hunkHeaderRE = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+type diffHunk struct {
+	oldStart int
+	oldCount int
+	newStart int
+	newCount int
+	lines    []string
+}
+
+type diffSection struct {
+	oldPath string
+	newPath string
+	hasOld  bool
+	hasNew  bool
+	hunks   []diffHunk
+}
+
+type patchOperation struct {
+	action  string
+	oldPath string
+	newPath string
+	hasOld  bool
+	content string
+}
+
+func cleanDiffPath(raw string) (string, bool, error) {
+	raw = strings.TrimSpace(strings.SplitN(raw, "\t", 2)[0])
+	if raw == "/dev/null" {
+		return "", false, nil
+	}
+	raw = strings.TrimPrefix(raw, "a/")
+	raw = strings.TrimPrefix(raw, "b/")
+	if raw == "" || filepath.IsAbs(raw) {
+		return "", false, fmt.Errorf("unsafe diff path: %q", raw)
+	}
+	clean := filepath.Clean(raw)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", false, fmt.Errorf("unsafe diff path: %q", raw)
+	}
+	return clean, true, nil
+}
+
+func parseUnifiedDiff(text string) ([]diffSection, error) {
+	text = strings.TrimSuffix(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if text == "" {
+		return nil, fmt.Errorf("empty diff")
+	}
+	sections := []diffSection{}
+	var current *diffSection
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "diff --git ") {
+			sections = append(sections, diffSection{})
+			current = &sections[len(sections)-1]
+			continue
+		}
+		if current == nil {
+			if strings.TrimSpace(line) != "" {
+				return nil, fmt.Errorf("diff content appears before the first file header")
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "rename from "):
+			path, hasPath, err := cleanDiffPath(strings.TrimPrefix(line, "rename from "))
+			if err != nil {
+				return nil, err
+			}
+			current.oldPath, current.hasOld = path, hasPath
+		case strings.HasPrefix(line, "rename to "):
+			path, hasPath, err := cleanDiffPath(strings.TrimPrefix(line, "rename to "))
+			if err != nil {
+				return nil, err
+			}
+			current.newPath, current.hasNew = path, hasPath
+		case strings.HasPrefix(line, "--- "):
+			path, hasPath, err := cleanDiffPath(strings.TrimPrefix(line, "--- "))
+			if err != nil {
+				return nil, err
+			}
+			current.oldPath, current.hasOld = path, hasPath
+		case strings.HasPrefix(line, "+++ "):
+			path, hasPath, err := cleanDiffPath(strings.TrimPrefix(line, "+++ "))
+			if err != nil {
+				return nil, err
+			}
+			current.newPath, current.hasNew = path, hasPath
+		case strings.HasPrefix(line, "@@ "):
+			match := hunkHeaderRE.FindStringSubmatch(line)
+			if match == nil {
+				return nil, fmt.Errorf("malformed hunk header: %s", line)
+			}
+			parseCount := func(value string) int {
+				if value == "" {
+					return 1
+				}
+				parsed, _ := strconv.Atoi(value)
+				return parsed
+			}
+			oldStart, _ := strconv.Atoi(match[1])
+			newStart, _ := strconv.Atoi(match[3])
+			current.hunks = append(current.hunks, diffHunk{
+				oldStart: oldStart,
+				oldCount: parseCount(match[2]),
+				newStart: newStart,
+				newCount: parseCount(match[4]),
+			})
+		case len(current.hunks) > 0 && line != "" && strings.ContainsRune(" +-\\", rune(line[0])):
+			last := len(current.hunks) - 1
+			current.hunks[last].lines = append(current.hunks[last].lines, line)
+		case strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "new file mode ") || strings.HasPrefix(line, "deleted file mode ") || strings.HasPrefix(line, "similarity index "):
+			continue
+		case strings.TrimSpace(line) == "":
+			continue
+		default:
+			return nil, fmt.Errorf("unsupported diff line: %s", line)
+		}
+	}
+	if len(sections) == 0 {
+		return nil, fmt.Errorf("no file sections found")
+	}
+	return sections, nil
+}
+
+func splitFileLines(text string) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+}
+
+func applyDiffHunks(sourceLines []string, hunks []diffHunk, label string) ([]string, error) {
+	result := []string{}
+	cursor := 0
+	for _, hunk := range hunks {
+		start := hunk.oldStart - 1
+		if hunk.oldCount == 0 {
+			start = hunk.oldStart
+		}
+		if start < cursor || start > len(sourceLines) {
+			return nil, fmt.Errorf("%s: hunk starts outside the source file", label)
+		}
+		result = append(result, sourceLines[cursor:start]...)
+		cursor = start
+		oldSeen := 0
+		newSeen := 0
+		noNewline := false
+		for _, line := range hunk.lines {
+			marker := line[0]
+			content := line[1:]
+			if marker == '\\' {
+				noNewline = true
+				continue
+			}
+			if marker == ' ' || marker == '-' {
+				if cursor >= len(sourceLines) || sourceLines[cursor] != content {
+					expected := "<end of file>"
+					if cursor < len(sourceLines) {
+						expected = sourceLines[cursor]
+					}
+					return nil, fmt.Errorf("%s: context mismatch, expected %q, found %q", label, content, expected)
+				}
+				cursor++
+				oldSeen++
+			}
+			if marker == ' ' || marker == '+' {
+				result = append(result, content)
+				newSeen++
+			} else if marker != '-' {
+				return nil, fmt.Errorf("%s: unsupported hunk marker %q", label, marker)
+			}
+		}
+		if oldSeen != hunk.oldCount || newSeen != hunk.newCount {
+			return nil, fmt.Errorf("%s: hunk line counts differ from its header (%d/%d old, %d/%d new)", label, oldSeen, hunk.oldCount, newSeen, hunk.newCount)
+		}
+		expectedNewStart := len(result) - newSeen
+		if newSeen > 0 {
+			expectedNewStart++
+		}
+		if hunk.newCount > 0 && expectedNewStart != hunk.newStart {
+			return nil, fmt.Errorf("%s: hunk destination offset differs from its header", label)
+		}
+		if noNewline && cursor != len(sourceLines) {
+			return nil, fmt.Errorf("%s: no-newline marker appears before end of file", label)
+		}
+	}
+	result = append(result, sourceLines[cursor:]...)
+	return result, nil
+}
+
+// applyUnifiedDiffFile validates and applies a bundled git-style unified
+// diff under repoRoot using only the Go standard library. It plans every
+// file operation before writing, supports new files and renames, and rejects
+// paths that would escape repoRoot.
+func applyUnifiedDiffFile(repoRoot, patchPath string) (int, error) {
+	data, err := os.ReadFile(patchPath)
 	if err != nil {
-		fmt.Print(string(out))
+		return 0, err
+	}
+	sections, err := parseUnifiedDiff(string(data))
+	if err != nil {
+		return 0, err
+	}
+	operations := []patchOperation{}
+	for _, section := range sections {
+		if !section.hasOld && !section.hasNew {
+			return 0, fmt.Errorf("file section has no source or destination path")
+		}
+		label := section.newPath
+		if label == "" {
+			label = section.oldPath
+		}
+		var sourceLines []string
+		if section.hasOld {
+			sourceData, err := os.ReadFile(filepath.Join(repoRoot, section.oldPath))
+			if err != nil {
+				if section.hasNew {
+					if _, statErr := os.Stat(filepath.Join(repoRoot, section.newPath)); statErr == nil {
+						operations = append(operations, patchOperation{action: "already", oldPath: section.oldPath, newPath: section.newPath, hasOld: true})
+						continue
+					}
+				}
+				return 0, fmt.Errorf("%s: source file is missing: %s", label, section.oldPath)
+			}
+			sourceLines = splitFileLines(string(sourceData))
+		}
+		resultLines, err := applyDiffHunks(sourceLines, section.hunks, label)
+		if err != nil {
+			return 0, err
+		}
+		content := ""
+		if len(resultLines) > 0 {
+			content = strings.Join(resultLines, "\n") + "\n"
+		}
+		if !section.hasNew {
+			operations = append(operations, patchOperation{action: "delete", oldPath: section.oldPath, hasOld: section.hasOld})
+			continue
+		}
+		destination := filepath.Join(repoRoot, section.newPath)
+		if existing, err := os.ReadFile(destination); err == nil && string(existing) == content {
+			operations = append(operations, patchOperation{action: "already", oldPath: section.oldPath, newPath: section.newPath, hasOld: section.hasOld})
+		} else if _, err := os.Stat(destination); err == nil && section.oldPath != section.newPath {
+			return 0, fmt.Errorf("%s: destination already exists with different content", label)
+		} else {
+			operations = append(operations, patchOperation{action: "write", oldPath: section.oldPath, newPath: section.newPath, hasOld: section.hasOld, content: content})
+		}
+	}
+	for _, operation := range operations {
+		switch operation.action {
+		case "write":
+			destination := filepath.Join(repoRoot, operation.newPath)
+			if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+				return 0, err
+			}
+			if err := os.WriteFile(destination, []byte(operation.content), 0o644); err != nil {
+				return 0, err
+			}
+			if operation.hasOld && operation.oldPath != operation.newPath {
+				if err := os.Remove(filepath.Join(repoRoot, operation.oldPath)); err != nil {
+					return 0, err
+				}
+			}
+		case "delete":
+			if err := os.Remove(filepath.Join(repoRoot, operation.oldPath)); err != nil {
+				return 0, err
+			}
+		case "already":
+			continue
+		}
+	}
+	return len(operations), nil
+}
+
+func buildBinary(workspaceDir, tempDir string) (string, error) {
+	binary := filepath.Join(tempDir, "order-ledger")
+	output, err := runGoCommand(workspaceDir, "build", "-o", binary, "./cmd/server")
+	if err != nil {
+		fmt.Print(output)
 		return "", fmt.Errorf("go build failed: %w", err)
 	}
 	return binary, nil
@@ -203,6 +597,7 @@ func buildBinary(tempDir string) (string, error) {
 type server struct {
 	binary   string
 	dataFile string
+	workDir  string
 	port     int
 	base     string
 	cmd      *exec.Cmd
@@ -220,7 +615,7 @@ func freePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-func newServer(binary, dataFile string) (*server, error) {
+func newServer(binary, dataFile, workDir string) (*server, error) {
 	port, err := freePort()
 	if err != nil {
 		return nil, err
@@ -228,6 +623,7 @@ func newServer(binary, dataFile string) (*server, error) {
 	return &server{
 		binary:   binary,
 		dataFile: dataFile,
+		workDir:  workDir,
 		port:     port,
 		base:     fmt.Sprintf("http://127.0.0.1:%d", port),
 		client:   &http.Client{Timeout: 10 * time.Second},
@@ -248,7 +644,7 @@ func (s *server) start() error {
 	}
 	s.out.Reset()
 	cmd := exec.Command(s.binary)
-	cmd.Dir = filepath.Join(root, "workspace")
+	cmd.Dir = s.workDir
 	cmd.Env = env
 	cmd.Stdout = &s.out
 	cmd.Stderr = &s.out
@@ -364,9 +760,120 @@ func validCreate() obj {
 	}
 }
 
-func run() int {
-	var err error
-	root, err = findRoot()
+type behaviorResult struct {
+	passed   int
+	failed   int
+	failures []string
+}
+
+func runBehaviorSuite(workspaceDir, stageDir string, reportFailures bool) (behaviorResult, error) {
+	passed, failed, failures = 0, 0, nil
+	reportCheckFailures = reportFailures
+	binary, err := buildBinary(workspaceDir, stageDir)
+	if err != nil {
+		return behaviorResult{}, err
+	}
+
+	srv, err := newServer(binary, filepath.Join(stageDir, "ledger.state"), workspaceDir)
+	if err != nil {
+		return behaviorResult{}, err
+	}
+	if err := srv.start(); err != nil {
+		return behaviorResult{}, err
+	}
+	runMainSuite(srv)
+	srv.stop()
+
+	fresh, err := newServer(binary, "", workspaceDir)
+	if err != nil {
+		return behaviorResult{passed: passed, failed: failed, failures: append([]string(nil), failures...)}, err
+	}
+	if err := fresh.start(); err != nil {
+		return behaviorResult{passed: passed, failed: failed, failures: append([]string(nil), failures...)}, err
+	}
+	runFreshSuite(fresh)
+	fresh.stop()
+
+	return behaviorResult{
+		passed:   passed,
+		failed:   failed,
+		failures: append([]string(nil), failures...),
+	}, nil
+}
+
+func prepareStage(tempDir, name string) (string, string, error) {
+	stageRoot := filepath.Join(tempDir, name)
+	workspaceDir := filepath.Join(stageRoot, "workspace")
+	if err := copyDir(filepath.Join(root, "workspace"), workspaceDir); err != nil {
+		return "", "", err
+	}
+	return stageRoot, workspaceDir, nil
+}
+
+func printCommandOutput(output string) {
+	if strings.TrimSpace(output) == "" {
+		return
+	}
+	fmt.Print(output)
+	if !strings.HasSuffix(output, "\n") {
+		fmt.Println()
+	}
+}
+
+func runSolutionStage(tempDir, stageName, label, patchRel string, runVet bool) bool {
+	fmt.Printf("Stage %s %s: temporary workspace with pure Go patch application\n", stageName, label)
+	stageRoot, workspaceDir, err := prepareStage(tempDir, label)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s setup failed: %v\n", label, err)
+		return false
+	}
+	fileCount, err := applyUnifiedDiffFile(stageRoot, filepath.Join(root, patchRel))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s patch failed: %v\n", label, err)
+		return false
+	}
+	fmt.Printf("%s patch applied with pure Go parser: %d files\n", label, fileCount)
+
+	ok := true
+	if runVet {
+		output, err := runGoCommand(workspaceDir, "vet", "./...")
+		printCommandOutput(output)
+		if err != nil {
+			fmt.Printf("FAIL %s go vet\n", label)
+			ok = false
+		} else {
+			fmt.Printf("PASS %s go vet\n", label)
+		}
+	}
+	output, err := runGoCommand(workspaceDir, "test", "./...")
+	printCommandOutput(output)
+	if err != nil {
+		fmt.Printf("FAIL %s go test\n", label)
+		ok = false
+	} else {
+		fmt.Printf("PASS %s go test\n", label)
+	}
+
+	result, err := runBehaviorSuite(workspaceDir, stageRoot, true)
+	fmt.Printf("%s behavior checks: %d passed, %d failed\n", label, result.passed, result.failed)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s behavior suite failed to run: %v\n", label, err)
+		ok = false
+	}
+	if result.passed != 108 || result.failed != 0 {
+		fmt.Printf("FAIL %s gate: expected 108 passed, 0 failed\n", label)
+		if len(result.failures) > 0 {
+			fmt.Println("failed checks: " + strings.Join(result.failures, ", "))
+		}
+		ok = false
+	} else {
+		fmt.Printf("PASS %s gate: 108/108 behavior checks\n", label)
+	}
+	return ok
+}
+
+func runEndToEnd() int {
+	before, err := snapshotTree(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -376,46 +883,101 @@ func run() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+
+	ok := true
+	fmt.Println("Stage A baseline: unmodified workspace in temporary directory")
+	stageRoot, workspaceDir, err := prepareStage(tempDir, "baseline")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "baseline setup failed: %v\n", err)
+		ok = false
+	} else {
+		result, err := runBehaviorSuite(workspaceDir, stageRoot, false)
+		fmt.Printf("baseline behavior checks: %d passed, %d failed\n", result.passed, result.failed)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "baseline behavior suite failed to run: %v\n", err)
+			ok = false
+		} else if result.passed == 5 && result.failed == 103 {
+			fmt.Println("PASS baseline gate: expected failure reproduced")
+		} else {
+			fmt.Println("FAIL baseline gate: expected 5 passed, 103 failed")
+			ok = false
+		}
+	}
+
+	if !runSolutionStage(tempDir, "B", "reference", filepath.Join("solution", "reference.patch"), true) {
+		ok = false
+	}
+	if !runSolutionStage(tempDir, "C", "alternative", filepath.Join("solution", "alt_impl", "alt_impl.patch"), false) {
+		ok = false
+	}
+
+	if err := os.RemoveAll(tempDir); err != nil {
+		fmt.Fprintf(os.Stderr, "temporary directory cleanup failed: %v\n", err)
+		ok = false
+	}
+	after, err := snapshotTree(root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		ok = false
+	} else if changed := snapshotChanged(before, after); len(changed) > 0 {
+		fmt.Println("FAIL original repository unchanged: " + strings.Join(changed, ", "))
+		ok = false
+	} else {
+		fmt.Println("PASS original repository unchanged")
+	}
+
+	if !ok {
+		fmt.Println("FAIL end-to-end verification")
+		return 1
+	}
+	fmt.Println("PASS end-to-end verification: baseline expected failure, reference 108/108, alternative 108/108")
+	return 0
+}
+
+func runWorkspaceOnly() int {
+	tempDir, err := os.MkdirTemp("", "order-ledger-verify-workspace-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	defer os.RemoveAll(tempDir)
-	binary, err := buildBinary(tempDir)
+	stageRoot, workspaceDir, err := prepareStage(tempDir, "workspace-only")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-
-	srv, err := newServer(binary, filepath.Join(tempDir, "ledger.state"))
+	verboseChecks = true
+	result, err := runBehaviorSuite(workspaceDir, stageRoot, true)
+	fmt.Printf("behavior checks: %d passed, %d failed\n", result.passed, result.failed)
+	if len(result.failures) > 0 {
+		fmt.Println("failed checks: " + strings.Join(result.failures, ", "))
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := srv.start(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	orders := runMainSuite(srv)
-	_ = orders
-	srv.stop()
-
-	fresh, err := newServer(binary, "")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if err := fresh.start(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	runFreshSuite(fresh)
-	fresh.stop()
-
-	fmt.Printf("behavior checks: %d passed, %d failed\n", passed, failed)
-	if len(failures) > 0 {
-		fmt.Println("failed checks: " + strings.Join(failures, ", "))
-	}
-	if failed > 0 {
+	if result.failed > 0 {
 		return 1
 	}
 	return 0
+}
+
+func run(args []string) int {
+	var err error
+	root, err = findRoot()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	verboseChecks = os.Getenv("ORDER_LEDGER_VERIFY_VERBOSE") == "1"
+	if len(args) == 0 {
+		return runEndToEnd()
+	}
+	if len(args) == 1 && args[0] == "--workspace-only" {
+		return runWorkspaceOnly()
+	}
+	fmt.Fprintln(os.Stderr, "usage: verify_behavior.go [--workspace-only]")
+	return 2
 }
 
 func runMainSuite(server *server) []obj {
@@ -896,5 +1458,5 @@ func runFreshSuite(fresh *server) {
 }
 
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:]))
 }

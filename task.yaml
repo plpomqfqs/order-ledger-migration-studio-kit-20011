@@ -16,10 +16,12 @@ solution:
   clean_apply_evidence: eval_logs/clean_apply.txt
 verifier:
   command: sh eval_logs/run_verify.sh
+  clean_checkout_gate: baseline 5 passed and 103 failed as expected, reference 108 of 108, alternative 108 of 108, original repository unchanged
+  workspace_only_command: sh eval_logs/run_verify.sh --workspace-only
   behavior_only: true
 acceptance:
   - Complete task package with instruction, initial workspace, reference solution, and verifier
   - Environment starts independently and reproduces from the fixed seed
   - Verifier covers migration, legacy compatibility, idempotency, concurrency, pagination, ledger integrity, persistence, and console behaviour
-  - Incomplete or cheating implementations fail while two distinct correct implementations pass
+  - Clean checkout verifier exits 0 only when the baseline fails as expected and two distinct correct implementations pass in temporary directories; incomplete implementations fail in workspace-only mode
   - Source and license provenance documented with an AI training and evaluation grant

@@ -213,10 +213,25 @@ region. The verify button calls the ledger verify route.
 
 ## Verification
 
-Run the behavior suite from the repository root:
+Run the clean-checkout end-to-end gate from the repository root:
 
 ```bash
 sh eval_logs/run_verify.sh
+```
+
+The default command copies the workspace into temporary directories and
+leaves the checkout unchanged. Stage A asserts the unmodified baseline
+reproduces 5 passed and 103 failed. Stage B applies
+solution/reference.patch with a pure Go parser, then runs go vet, go test,
+and all 108 behavior checks. Stage C applies
+solution/alt_impl/alt_impl.patch the same way, then runs go test and all
+108 behavior checks. The command exits 0 only when the baseline fails as
+expected and both implementations pass 108 of 108.
+
+To grade only the current workspace, run:
+
+```bash
+sh eval_logs/run_verify.sh --workspace-only
 ```
 
 The entrypoint is pure sh plus Go (eval_logs/verify_behavior.go, standard
@@ -225,9 +240,9 @@ clean Go Alpine container. The shipped Dockerfile is single-stage
 golang:1.23-alpine, copies the task package to /app, and keeps go on PATH in
 the final image, so the same command works with docker compose exec app.
 
-The verifier is behavior only. It builds the workspace service, drives HTTP
-routes, restarts the process against a temporary data file, and checks the
-console contract. It does not inspect package names or source layout. Any
-architecture that honours the contract passes. Skipping quarantine,
-idempotency, optimistic concurrency, hash chaining, or legacy compatibility
-fails.
+The behavior checks are behavior only. They build the workspace service,
+drive HTTP routes, restart the process against a temporary data file, and
+check the console contract. They do not inspect package names or source
+layout. Any architecture that honours the contract passes in workspace-only
+mode. Skipping quarantine, idempotency, optimistic concurrency, hash
+chaining, or legacy compatibility fails.

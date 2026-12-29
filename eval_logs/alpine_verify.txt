@@ -1,40 +1,40 @@
-Restricted PATH verification captured on the authoring host. The PATH
-contains only sh, dirname, and go symlinks, mirroring a clean Go Alpine
-container with no python3, bash, patch, or git. Solutions were applied
-beforehand on the host; only the verification entrypoint ran restricted.
-
-$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v go; go version; sh eval_logs/run_verify.sh'  # unmodified workspace
+$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v dirname; command -v go; go version'
 python3=absent
 bash=absent
 patch=absent
 git=absent
 <restricted-bin>/sh
+<restricted-bin>/dirname
 <restricted-bin>/go
 go version go1.23.12 linux/amd64
-timing list_100_seconds=0.0003 detail_25_seconds=0.0000
-behavior checks: 5 passed, 103 failed
-exit_code=1
-
-$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v go; go version; sh eval_logs/run_verify.sh'  # reference workspace
-python3=absent
-bash=absent
-patch=absent
-git=absent
-<restricted-bin>/sh
-<restricted-bin>/go
-go version go1.23.12 linux/amd64
-timing list_100_seconds=0.0005 detail_25_seconds=0.0079
-behavior checks: 108 passed, 0 failed
 exit_code=0
 
-$ PATH=<restricted-bin> sh -c 'command -v python3 || echo python3=absent; command -v bash || echo bash=absent; command -v patch || echo patch=absent; command -v git || echo git=absent; command -v sh; command -v go; go version; sh eval_logs/run_verify.sh'  # alternative workspace
-python3=absent
-bash=absent
-patch=absent
-git=absent
-<restricted-bin>/sh
-<restricted-bin>/go
-go version go1.23.12 linux/amd64
-timing list_100_seconds=0.0004 detail_25_seconds=0.0052
-behavior checks: 108 passed, 0 failed
+$ PATH=<restricted-bin> sh eval_logs/run_verify.sh
+Stage A baseline: unmodified workspace in temporary directory
+timing list_100_seconds=0.0001 detail_25_seconds=0.0000
+baseline behavior checks: 5 passed, 103 failed
+PASS baseline gate: expected failure reproduced
+Stage B reference: temporary workspace with pure Go patch application
+reference patch applied with pure Go parser: 9 files
+PASS reference go vet
+?   	orderledger/cmd/server	[no test files]
+ok  	orderledger/internal/domain	0.004s
+ok  	orderledger/internal/httpapi	0.006s
+ok  	orderledger/internal/legacy	0.005s
+ok  	orderledger/internal/store	0.031s
+PASS reference go test
+timing list_100_seconds=0.0008 detail_25_seconds=0.0037
+reference behavior checks: 108 passed, 0 failed
+PASS reference gate: 108/108 behavior checks
+Stage C alternative: temporary workspace with pure Go patch application
+alternative patch applied with pure Go parser: 7 files
+?   	orderledger/cmd/server	[no test files]
+ok  	orderledger/internal/app	0.031s
+ok  	orderledger/internal/legacy	0.003s
+PASS alternative go test
+timing list_100_seconds=0.0004 detail_25_seconds=0.0045
+alternative behavior checks: 108 passed, 0 failed
+PASS alternative gate: 108/108 behavior checks
+PASS original repository unchanged
+PASS end-to-end verification: baseline expected failure, reference 108/108, alternative 108/108
 exit_code=0

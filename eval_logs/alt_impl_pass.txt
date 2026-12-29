@@ -12,11 +12,11 @@ exit_code=0
 
 $ cd workspace && go test ./...
 ?   	orderledger/cmd/server	[no test files]
-ok  	orderledger/internal/app	0.012s
-ok  	orderledger/internal/legacy	0.002s
+ok  	orderledger/internal/app	0.016s
+ok  	orderledger/internal/legacy	0.003s
 exit_code=0
 
-$ bash eval_logs/run_verify.sh
+$ sh eval_logs/run_verify.sh --workspace-only
 PASS health and supplied request id
 PASS generated request id
 PASS operations console contract
@@ -87,7 +87,7 @@ PASS legacy transition updates canonical state
 PASS legacy writes append ledger events
 PASS legacy create validation
 PASS legacy invalid transition rejected
-timing list_100_seconds=0.0006 detail_25_seconds=0.0080
+timing list_100_seconds=0.0003 detail_25_seconds=0.0040
 PASS read performance smoke
 PASS restart keeps migration state
 PASS restart keeps migration report
@@ -128,4 +128,3 @@ PASS transition matrix refunded to cancelled
 PASS transition matrix refunded to refunded
 behavior checks: 108 passed, 0 failed
 exit_code=0
-

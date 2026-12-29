@@ -29,5 +29,7 @@ jobs:
         run: docker build -t order-ledger-migration-studio-kit .
       - name: Verify Go toolchain remains in final image
         run: docker run --rm --entrypoint sh order-ledger-migration-studio-kit -c 'command -v go && go version && test -f /app/eval_logs/run_verify.sh'
+      - name: Run clean-checkout gate in final image
+        run: docker run --rm --entrypoint sh order-ledger-migration-studio-kit -c 'sh eval_logs/run_verify.sh'
       - name: Validate compose file
         run: docker compose config

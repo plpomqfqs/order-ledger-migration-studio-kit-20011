@@ -4,7 +4,7 @@ exit_code=0
 $ cd workspace && go test ./...
 ?   	orderledger/cmd/server	[no test files]
 ok  	orderledger/internal/domain	(cached)
-ok  	orderledger/internal/httpapi	0.003s
+ok  	orderledger/internal/httpapi	0.004s
 ok  	orderledger/internal/legacy	(cached)
 ok  	orderledger/internal/store	(cached)
 exit_code=0
@@ -14,4 +14,3 @@ exit_code=0
 
 $ order-ledger-mirror healthcheck
 exit_code=0
-

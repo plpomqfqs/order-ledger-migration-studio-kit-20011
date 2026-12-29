@@ -15,4 +15,3 @@ exit_code=0
 $ /usr/bin/python3 --version
 Python 3.12.3
 exit_code=0
-

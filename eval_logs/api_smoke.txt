@@ -141,4 +141,3 @@ GET /api/v2/ledger/verify status=200
 }
 api smoke result: pass
 exit_code=0
-

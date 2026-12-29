@@ -39,11 +39,22 @@ go test ./...
 go run ./cmd/server
 ```
 
-From the repository root, apply one implementation and run the suite:
+From a clean repository root, run the end-to-end self-check:
 
 ```bash
-bash solution/solve.sh
 sh eval_logs/run_verify.sh
+```
+
+The default verifier copies the workspace into temporary directories and
+runs three stages without modifying the checkout: the unmodified baseline
+must reproduce 5 passed and 103 failed, the reference patch is applied by a
+pure Go parser and must pass go vet, go test, and 108 of 108 behavior
+checks, and the alternative patch must pass go test and 108 of 108 behavior
+checks. It exits 0 only when all three stages match. To grade only the
+current workspace, run:
+
+```bash
+sh eval_logs/run_verify.sh --workspace-only
 ```
 
 The verifier entrypoint is pure sh plus Go standard library
@@ -67,8 +78,9 @@ PATH clean apply run. In that run, patch and git are absent while both
 implementations apply, pass Go tests, and pass all 108 behavior checks. It also
 contains the SPDX inventory, the license scan, and alpine_verify.txt, a
 restricted PATH capture (only sh, dirname, and go; python3, bash, patch,
-and git absent) showing the unmodified workspace at 5 passed and 103
-failed and both implementations at 108 of 108. Regenerate the matrix with python3 eval_logs/run_matrix.py, then verify
+and git absent) showing the default clean-checkout gate exiting 0 with the
+baseline at the expected 5 passed and 103 failed, both implementations at
+108 of 108, and the original repository unchanged. Regenerate the matrix with python3 eval_logs/run_matrix.py, then verify
 hashes with sha256sum -c SHA256SUMS. Docker was not available in the authoring
 sandbox, so no container build timing is claimed there. The Dockerfile build
 steps were mirrored locally with the installed Go toolchain, and the compose

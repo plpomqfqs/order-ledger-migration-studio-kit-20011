@@ -9,4 +9,3 @@ PASS MIT license and provenance grant are present
 PASS OpenAPI contract and standard library patch applier are present
 license checks: 7 passed, 0 failed
 exit_code=0
-

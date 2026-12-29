@@ -21,9 +21,10 @@ the MIT notice condition.
 The Go module declares no third party requirements. There is no go.sum file
 because the standard library is the only imported code. The solution applier
 imports only Python standard library modules. The behavior verifier
-(eval_logs/verify_behavior.go) is Go standard library only and needs no
-Python interpreter, so eval_logs/run_verify.sh runs with just sh and go in
-a clean Go Alpine container. No GPL, AGPL, LGPL, or MPL dependency is
+(eval_logs/verify_behavior.go) is Go standard library only, including its
+unified-diff parser, and needs no Python interpreter, patch, or git, so
+eval_logs/run_verify.sh runs with just sh and go in a clean Go Alpine
+container. No GPL, AGPL, LGPL, or MPL dependency is
 declared, vendored, downloaded, or required at runtime.
 
 The machine readable inventory lives in eval_logs/spdx_inventory.json. Run
