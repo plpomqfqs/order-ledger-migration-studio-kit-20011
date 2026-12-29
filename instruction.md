@@ -216,8 +216,12 @@ region. The verify button calls the ledger verify route.
 Run the behavior suite from the repository root:
 
 ```bash
-bash eval_logs/run_verify.sh
+sh eval_logs/run_verify.sh
 ```
+
+The entrypoint is pure sh plus Go (eval_logs/verify_behavior.go, standard
+library only): it needs no python3, patch, or git, so it also runs inside a
+clean Go Alpine container.
 
 The verifier is behavior only. It builds the workspace service, drives HTTP
 routes, restarts the process against a temporary data file, and checks the

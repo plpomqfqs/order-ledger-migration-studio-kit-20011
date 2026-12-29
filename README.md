@@ -43,8 +43,12 @@ From the repository root, apply one implementation and run the suite:
 
 ```bash
 bash solution/solve.sh
-bash eval_logs/run_verify.sh
+sh eval_logs/run_verify.sh
 ```
+
+The verifier entrypoint is pure sh plus Go standard library
+(eval_logs/verify_behavior.go): no python3, patch, or git is required, so
+it runs in a clean Go Alpine container as well as on a host checkout.
 
 For the container stack, docker compose up --build starts the service on port
 8080 with a named data volume. The image builds with the Go standard library

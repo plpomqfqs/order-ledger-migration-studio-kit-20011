@@ -26,7 +26,7 @@ def main():
         print("PASS no go.sum file is needed")
 
     go_imports = set()
-    for path in list((ROOT / "workspace").rglob("*.go")) + list((ROOT / "solution").rglob("*.patch")):
+    for path in list((ROOT / "workspace").rglob("*.go")) + list((ROOT / "eval_logs").glob("*.go")) + list((ROOT / "solution").rglob("*.patch")):
         text = path.read_text(encoding="utf-8", errors="ignore")
         go_imports.update(re.findall(r'(?m)^\+?\s*(?:[a-z_]+\s+)?"([a-z0-9_./-]+)"\s*$', text))
     external = sorted(item for item in go_imports if "." in item.split("/")[0] and not item.startswith("orderledger"))
