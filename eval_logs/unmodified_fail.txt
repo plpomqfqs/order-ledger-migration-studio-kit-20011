@@ -1,0 +1,78 @@
+$ bash eval_logs/run_verify.sh
+FAIL health and supplied request id :: {'migrated': False, 'service': 'order-ledger', 'status': 'ok'}
+FAIL generated request id
+FAIL operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+FAIL migration status before run :: {'raw': '404 page not found\n'}
+FAIL empty ledger verification :: {'raw': '404 page not found\n'}
+FAIL canonical list gated before migration :: {'raw': '404 page not found\n'}
+FAIL canonical create gated before migration :: {'raw': 'Method Not Allowed\n'}
+FAIL migration requires actor :: {'raw': 'Method Not Allowed\n'}
+FAIL migration rejects unknown fields :: {'raw': 'Method Not Allowed\n'}
+FAIL migration counts and quarantine :: {'raw': 'Method Not Allowed\n'}
+FAIL migration report completion fields
+FAIL health reports migrated
+FAIL migration rerun is idempotent
+FAIL migration ledger event count :: {'raw': '404 page not found\n'}
+FAIL migration checksum recomputes
+FAIL migration total recomputes
+FAIL half cent migration rounding :: {'raw': '404 page not found\n'}
+FAIL timestamp normalized to UTC :: {'raw': '404 page not found\n'}
+FAIL currency normalized
+FAIL quarantined ORD-1002 absent from v2
+FAIL quarantined ORD-1002 absent from v1
+FAIL quarantined ORD-1003 absent from v2
+FAIL quarantined ORD-1003 absent from v1
+FAIL legacy list after migration
+FAIL cursor pagination is stable and complete
+FAIL status filter
+FAIL currency filter
+FAIL invalid limit rejected :: {'raw': '404 page not found\n'}
+FAIL invalid cursor rejected :: {'raw': '404 page not found\n'}
+FAIL invalid status filter rejected :: {'raw': '404 page not found\n'}
+FAIL create requires actor
+FAIL create requires idempotency key
+FAIL short idempotency key rejected
+FAIL create rejects unknown fields
+FAIL create validation matrix
+FAIL canonical create pricing :: {'raw': 'Method Not Allowed\n'}
+FAIL idempotent replay returns original
+FAIL idempotency conflict rejected
+FAIL duplicate external reference rejected
+FAIL concurrent idempotent create :: [405, 405, 405, 405, 405, 405, 405, 405, 405, 405, 405, 405]
+FAIL concurrent create writes one event
+FAIL transition requires actor
+FAIL transition requires version
+FAIL transition rejects malformed version
+FAIL transition rejects stale version
+FAIL transition rejects unknown status
+FAIL pending cannot skip authorization
+FAIL canonical transition chain
+FAIL terminal refund cannot reopen
+FAIL order ledger hash chain :: []
+FAIL global ledger after canonical writes :: {'raw': '404 page not found\n'}
+FAIL legacy create after migration :: {'id': 'ORD-900001', 'external_ref': 'EXT-LEGACY-POST', 'customer_ref': 'CUST-LEGACY', 'status_code': 'P', 'currency': 'usd', 'subtotal': '80.00', 'discount': '0.00', 'tax': '0.00', 'shipping': '0.00', 'total': '80.00', 'created_at': '2027-02-01T09:00:00Z', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price': '80.00'}]}
+FAIL legacy create visible in v2
+FAIL legacy transition updates canonical state
+FAIL legacy writes append ledger events
+FAIL legacy create validation
+FAIL legacy invalid transition rejected
+timing list_100_seconds=0.0004 detail_25_seconds=0.0000
+FAIL read performance smoke
+FAIL restart keeps migration state
+FAIL restart keeps migration report
+FAIL restart keeps idempotency record
+FAIL restart keeps ledger :: {'raw': '404 page not found\n'}
+FAIL legacy duplicate rejected before migration
+FAIL legacy create before migration :: {'id': 'ORD-900002', 'external_ref': 'EXT-LEGACY-PRE', 'customer_ref': 'CUST-PRE', 'status_code': 'P', 'currency': 'eur', 'subtotal': '12.345', 'discount': '0.00', 'tax': '0.00', 'shipping': '0.00', 'total': '12.345', 'created_at': '2026-02-01T18:00:00+08:00', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price': '12.345'}]}
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+FAIL seed legacy invalid transition before migration
+FAIL migration includes pre migration legacy writes :: {'raw': 'Method Not Allowed\n'}
+FAIL pre migration legacy order canonicalized
+FAIL pre migration transition reflected in v2
+behavior checks: 4 passed, 68 failed
+failed checks: health and supplied request id, generated request id, operations console contract, migration status before run, empty ledger verification, canonical list gated before migration, canonical create gated before migration, migration requires actor, migration rejects unknown fields, migration counts and quarantine, migration report completion fields, health reports migrated, migration rerun is idempotent, migration ledger event count, migration checksum recomputes, migration total recomputes, half cent migration rounding, timestamp normalized to UTC, currency normalized, quarantined ORD-1002 absent from v2, quarantined ORD-1002 absent from v1, quarantined ORD-1003 absent from v2, quarantined ORD-1003 absent from v1, legacy list after migration, cursor pagination is stable and complete, status filter, currency filter, invalid limit rejected, invalid cursor rejected, invalid status filter rejected, create requires actor, create requires idempotency key, short idempotency key rejected, create rejects unknown fields, create validation matrix, canonical create pricing, idempotent replay returns original, idempotency conflict rejected, duplicate external reference rejected, concurrent idempotent create, concurrent create writes one event, transition requires actor, transition requires version, transition rejects malformed version, transition rejects stale version, transition rejects unknown status, pending cannot skip authorization, canonical transition chain, terminal refund cannot reopen, order ledger hash chain, global ledger after canonical writes, legacy create after migration, legacy create visible in v2, legacy transition updates canonical state, legacy writes append ledger events, legacy create validation, legacy invalid transition rejected, read performance smoke, restart keeps migration state, restart keeps migration report, restart keeps idempotency record, restart keeps ledger, legacy duplicate rejected before migration, legacy create before migration, seed legacy invalid transition before migration, migration includes pre migration legacy writes, pre migration legacy order canonicalized, pre migration transition reflected in v2
+exit_code=1
+

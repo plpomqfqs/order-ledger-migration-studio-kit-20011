@@ -1,0 +1,87 @@
+$ bash solution/alt_impl/apply_alt_impl.sh
+Alternative solution applied.
+exit_code=0
+
+$ cd workspace && go test ./...
+?   	orderledger/cmd/server	[no test files]
+ok  	orderledger/internal/app	0.010s
+ok  	orderledger/internal/legacy	0.002s
+exit_code=0
+
+$ bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS health reports migrated
+PASS migration rerun is idempotent
+PASS migration ledger event count
+PASS migration checksum recomputes
+PASS migration total recomputes
+PASS half cent migration rounding
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+PASS legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+PASS idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+PASS global ledger after canonical writes
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+PASS legacy invalid transition rejected
+timing list_100_seconds=0.0009 detail_25_seconds=0.0075
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+PASS restart keeps ledger
+PASS legacy duplicate rejected before migration
+PASS legacy create before migration
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+PASS pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+behavior checks: 72 passed, 0 failed
+exit_code=0
+

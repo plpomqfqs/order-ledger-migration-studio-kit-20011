@@ -1,0 +1,312 @@
+$ control 1: idempotency conflict skipped then bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS health reports migrated
+PASS migration rerun is idempotent
+PASS migration ledger event count
+PASS migration checksum recomputes
+PASS migration total recomputes
+PASS half cent migration rounding
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+PASS legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+FAIL idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+PASS global ledger after canonical writes
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+PASS legacy invalid transition rejected
+timing list_100_seconds=0.0006 detail_25_seconds=0.0083
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+PASS restart keeps ledger
+PASS legacy duplicate rejected before migration
+PASS legacy create before migration
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+PASS pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+behavior checks: 71 passed, 1 failed
+failed checks: idempotency conflict rejected
+exit_code=1
+
+$ control 2: shipped order can reopen then bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS health reports migrated
+PASS migration rerun is idempotent
+PASS migration ledger event count
+PASS migration checksum recomputes
+PASS migration total recomputes
+PASS half cent migration rounding
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+PASS legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+PASS idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+PASS global ledger after canonical writes
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+FAIL legacy invalid transition rejected
+timing list_100_seconds=0.0005 detail_25_seconds=0.0054
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+FAIL restart keeps ledger :: {'events': 246, 'head_hash': '19596a9f865bbdfdc850a50a75a85991748c9333cd80e2e0b62a9d8e828f31e8', 'valid': True}
+PASS legacy duplicate rejected before migration
+PASS legacy create before migration
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+PASS pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+behavior checks: 70 passed, 2 failed
+failed checks: legacy invalid transition rejected, restart keeps ledger
+exit_code=1
+
+$ control 3: migration rerun appends events then bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS health reports migrated
+FAIL migration rerun is idempotent
+FAIL migration ledger event count :: {'events': 476, 'head_hash': 'd278fee32a274fbe737b504011faec02f6954d2006094472b828d611683d1e55', 'valid': True}
+PASS migration checksum recomputes
+PASS migration total recomputes
+PASS half cent migration rounding
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+PASS legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+PASS idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+FAIL global ledger after canonical writes :: {'events': 481, 'head_hash': 'da446c12344ccb7633a06e3ac7128e63a80c0b496ce9034c4ae3838f98f4e1b0', 'valid': True}
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+PASS legacy invalid transition rejected
+timing list_100_seconds=0.0005 detail_25_seconds=0.0083
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+FAIL restart keeps ledger :: {'events': 483, 'head_hash': '818fde4566e992ceca50c01aa5f4fc3e425332c9cdbfaee063b489b9246cbada', 'valid': True}
+PASS legacy duplicate rejected before migration
+PASS legacy create before migration
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+PASS pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+behavior checks: 68 passed, 4 failed
+failed checks: migration rerun is idempotent, migration ledger event count, global ledger after canonical writes, restart keeps ledger
+exit_code=1
+
+$ control 4: half cent rounding truncated then bash eval_logs/run_verify.sh
+PASS health and supplied request id
+PASS generated request id
+PASS operations console contract
+PASS legacy seed list
+PASS legacy fixtures preserved
+PASS migration status before run
+PASS empty ledger verification
+PASS canonical list gated before migration
+PASS canonical create gated before migration
+PASS migration requires actor
+PASS migration rejects unknown fields
+PASS migration counts and quarantine
+PASS migration report completion fields
+PASS health reports migrated
+PASS migration rerun is idempotent
+PASS migration ledger event count
+PASS migration checksum recomputes
+PASS migration total recomputes
+FAIL half cent migration rounding :: {'id': 'ORD-1004', 'external_ref': 'EXT-9004', 'customer_ref': 'CUST-004', 'status': 'authorized', 'currency': 'EUR', 'items': [{'sku': 'CERAMIC-MUG', 'quantity': 1, 'unit_price_cents': 1999}], 'subtotal_cents': 1999, 'discount_cents': 0, 'tax_cents': 165, 'shipping_cents': 499, 'total_cents': 2663, 'version': 1, 'created_at': '2026-01-05T09:15:00Z', 'updated_at': '2027-02-01T09:00:01Z'}
+PASS timestamp normalized to UTC
+PASS currency normalized
+PASS quarantined ORD-1002 absent from v2
+PASS quarantined ORD-1002 absent from v1
+PASS quarantined ORD-1003 absent from v2
+PASS quarantined ORD-1003 absent from v1
+FAIL legacy list after migration
+PASS cursor pagination is stable and complete
+PASS status filter
+PASS currency filter
+PASS invalid limit rejected
+PASS invalid cursor rejected
+PASS invalid status filter rejected
+PASS create requires actor
+PASS create requires idempotency key
+PASS short idempotency key rejected
+PASS create rejects unknown fields
+PASS create validation matrix
+PASS canonical create pricing
+PASS idempotent replay returns original
+PASS idempotency conflict rejected
+PASS duplicate external reference rejected
+PASS concurrent idempotent create
+PASS concurrent create writes one event
+PASS transition requires actor
+PASS transition requires version
+PASS transition rejects malformed version
+PASS transition rejects stale version
+PASS transition rejects unknown status
+PASS pending cannot skip authorization
+PASS canonical transition chain
+PASS terminal refund cannot reopen
+PASS order ledger hash chain
+PASS global ledger after canonical writes
+PASS legacy create after migration
+PASS legacy create visible in v2
+PASS legacy transition updates canonical state
+PASS legacy writes append ledger events
+PASS legacy create validation
+PASS legacy invalid transition rejected
+timing list_100_seconds=0.0014 detail_25_seconds=0.0062
+PASS read performance smoke
+PASS restart keeps migration state
+PASS restart keeps migration report
+PASS restart keeps idempotency record
+PASS restart keeps ledger
+PASS legacy duplicate rejected before migration
+FAIL legacy create before migration :: {'id': 'ORD-900001', 'external_ref': 'EXT-LEGACY-PRE', 'customer_ref': 'CUST-PRE', 'status_code': 'P', 'currency': 'EUR', 'subtotal': '12.34', 'discount': '0.00', 'tax': '0.00', 'shipping': '0.00', 'total': '12.34', 'created_at': '2026-02-01T10:00:00Z', 'items': [{'sku': 'LEGACY-IMPORT', 'quantity': 1, 'unit_price': '12.34'}]}
+PASS legacy transition before migration
+PASS seed legacy transition before migration
+PASS seed legacy invalid transition before migration
+PASS migration includes pre migration legacy writes
+FAIL pre migration legacy order canonicalized
+PASS pre migration transition reflected in v2
+behavior checks: 68 passed, 4 failed
+failed checks: half cent migration rounding, legacy list after migration, legacy create before migration, pre migration legacy order canonicalized
+exit_code=1
+

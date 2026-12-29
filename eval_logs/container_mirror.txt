@@ -1,0 +1,17 @@
+$ cd workspace && go vet ./...
+exit_code=0
+
+$ cd workspace && go test ./...
+?   	orderledger/cmd/server	[no test files]
+ok  	orderledger/internal/domain	(cached)
+ok  	orderledger/internal/httpapi	0.003s
+ok  	orderledger/internal/legacy	(cached)
+ok  	orderledger/internal/store	(cached)
+exit_code=0
+
+$ cd workspace && CGO_ENABLED=0 GOPROXY=off go build -trimpath -o order-ledger-mirror ./cmd/server
+exit_code=0
+
+$ order-ledger-mirror healthcheck
+exit_code=0
+

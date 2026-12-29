@@ -1,0 +1,11 @@
+$ python3 eval_logs/check_licenses.py
+PASS go module has no third party requirements
+PASS no go.sum file is needed
+PASS Go imports are standard library or local packages
+PASS Python imports are standard library only
+PASS container bases are pinned and inventoried
+PASS SPDX inventory has zero copyleft dependencies
+PASS MIT license and provenance grant are present
+license checks: 6 passed, 0 failed
+exit_code=0
+
